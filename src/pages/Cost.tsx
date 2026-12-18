@@ -8,6 +8,7 @@ import { GroupScopeNote } from '../components/GroupScopeNote'
 import { GroupTabs } from '../components/GroupTabs'
 import { KpiCard } from '../components/KpiCard'
 import { ChartCard } from '../components/ChartCard'
+import { ProjectCostCard } from '../components/ProjectCostCard'
 import { LoadingState, ErrorState, EmptyState } from '../components/LoadingState'
 import { CsvUploader } from '../components/CsvUploader'
 import { DateRangeControl } from '../components/DateRangeControl'
@@ -16,6 +17,7 @@ import { useDateRange } from '../lib/useDateRange'
 import { useGroupScope, UNMAPPED } from '../lib/useGroupScope'
 import { useT } from '../lib/i18n'
 import { fmtCompact, fmtPct, maskEmail, fmtNum, shortModel } from '../lib/format'
+import { modelColorScale } from '../lib/modelColors'
 import { useSortable } from '../lib/useSortable'
 import { SortableTh } from '../components/SortableTh'
 
@@ -69,14 +71,6 @@ type CsvResp = {
   }
 }
 
-const MODEL_COLORS: Record<string, string> = {
-  claude_opus_4_7:            '#8E4830',
-  claude_opus_4_6:            '#B75E40',
-  claude_opus_4_5_20251101:   '#D97757',
-  claude_sonnet_4_6:          '#E69F7F',
-  claude_haiku_4_5_20251001:  '#EEBFAA',
-  claude_haiku_4_5:           '#F5DCCF',
-}
 // Keys match the snake_case `product` values cost_report returns. The API moved
 // from Title Case to snake_case, so the old Title-Case keys silently fell back
 // to FALLBACK for EVERY product (and the legend showed raw "claude_in_chrome").
@@ -132,8 +126,9 @@ const TOKEN_TIER_COLORS: Record<string, string> = {
   uncached: '#CC7722', cache_read: '#4CA371', cache_write: '#6A8EAE', output: '#1F1E1D',
 }
 
-// user_cost_report returns hyphenated model ids (claude-opus-4-8); MODEL_COLORS
-// keys expect underscores. Normalize before lookup.
+// The per-user report can spell one model with hyphens and with underscores;
+// one spelling keeps a model in one series. Colors come from the page's
+// modelColorScale(), which reads either spelling.
 const normModel = (m: string) => String(m).replace(/-/g, '_')
 
 // Pie slice labels in ink: Recharts paints them in the slice color, which
@@ -602,6 +597,15 @@ export function Cost() {
     return { rows, models }
   }, [data])
 
+  // ONE color scale for every model chart on the page (pie, product × model
+  // stack, daily trend, per-user stack), built from all the models they show,
+  // so a model has the same color in each.
+  const colorOf = useMemo(() => modelColorScale([
+    ...(agg?.allModels ?? []),
+    ...trendsPivot.models,
+    ...(usersByModel.data?.users ?? []).flatMap((u) => u.by_model.map((m) => m.model)),
+  ]), [agg, trendsPivot, usersByModel.data])
+
   if (loading) return <LoadingState />
   if (error) {
     // A failed GROUP-SCOPED live fetch must not degrade into the org-wide
@@ -945,8 +949,8 @@ export function Cost() {
                 <Pie data={agg.modelRows} dataKey="spend" nameKey="short"
                      innerRadius={50} outerRadius={90}
                      label={pieLabel((e) => `${modelName(e.model)} ${(e.share * 100).toFixed(0)}%`)} labelLine={pieLabelLine}>
-                  {agg.modelRows.map((m, i) => (
-                    <Cell key={m.model} fill={MODEL_COLORS[m.model] || FALLBACK[i % FALLBACK.length]} />
+                  {agg.modelRows.map((m) => (
+                    <Cell key={m.model} fill={colorOf(m.model)} />
                   ))}
                 </Pie>
                 <Tooltip formatter={(v: number) => fmtUsd(v)} />
@@ -964,7 +968,7 @@ export function Cost() {
               <Tooltip formatter={(v: number) => fmtUsd(v)} />
               <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
               {agg.allModels.map((m, i) => (
-                <Bar key={m} dataKey={m} name={modelName(m)} stackId="m" fill={MODEL_COLORS[m] || FALLBACK[i % FALLBACK.length]} radius={i === agg.allModels.length - 1 ? [4, 4, 0, 0] : 0} />
+                <Bar key={m} dataKey={m} name={modelName(m)} stackId="m" fill={colorOf(m)} radius={i === agg.allModels.length - 1 ? [4, 4, 0, 0] : 0} />
               ))}
             </BarChart>
           </ResponsiveContainer>
@@ -1008,15 +1012,15 @@ export function Cost() {
                 <YAxis tickFormatter={(v: number) => fmtUsd(v)} />
                 <Tooltip formatter={(v: number) => fmtUsd(v)} />
                 <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
-                {trendsPivot.models.map((m, i) => (
+                {trendsPivot.models.map((m) => (
                   <Area
                     key={m}
                     type="monotone"
                     dataKey={m}
                     name={modelName(m)}
                     stackId="m"
-                    stroke={MODEL_COLORS[m] || FALLBACK[i % FALLBACK.length]}
-                    fill={MODEL_COLORS[m] || FALLBACK[i % FALLBACK.length]}
+                    stroke={colorOf(m)}
+                    fill={colorOf(m)}
                     fillOpacity={0.6}
                   />
                 ))}
@@ -1093,7 +1097,7 @@ export function Cost() {
 
         {/* Per-user × model spend (chargeback): top-10 users stacked by model.
             Live user_cost_report?by=model — cost + requests only (no per-user
-            tokens). Models normalized (hyphen→underscore) for the color lookup. */}
+            tokens). Model ids normalized (hyphen→underscore) so one model is one series. */}
         {dataSource === 'live' && (usersByModel.data?.users?.length ?? 0) > 0 && (() => {
           const top = usersByModel.data!.users.filter((u) => inGroup(u.email)).slice(0, 10)
           if (top.length === 0) return null
@@ -1122,7 +1126,7 @@ export function Cost() {
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
                   {models.map((m, i) => (
                     <Bar key={m} dataKey={m} name={shortModel(m)} stackId="u"
-                         fill={MODEL_COLORS[m] || FALLBACK[i % FALLBACK.length]}
+                         fill={colorOf(m)}
                          radius={i === models.length - 1 ? [0, 4, 4, 0] : 0} />
                   ))}
                 </BarChart>
@@ -1183,6 +1187,14 @@ export function Cost() {
             </ChartCard>
           )
         })()}
+
+        {/* ── Spend by claude.ai project (cost API × claude_project_id) ───
+            Organization-wide by upstream rule: the project dimension cannot
+            be combined with an RBAC group. Self-hides when the report is not
+            available or no project had spend. */}
+        {dataSource === 'live' && (
+          <ProjectCostCard startingDate={range.startingDate} endingDate={range.endingDate} groupSelected={!!group} />
+        )}
 
         {/* ── Spend limits (monthly, live from the Spend Limits API) ──────
             Month-to-date spend vs each member's effective limit. Independent

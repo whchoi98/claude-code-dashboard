@@ -193,7 +193,8 @@ test('shows per-product active users from the summaries breakdown', async ({ pag
 test('shows skill spend, connector call classes and the third-party plugin bucket', async ({ page }) => {
   await page.goto('/adoption?range=7d')
   const main = page.getByRole('main')
-  await expect(main.getByRole('button', { name: /Est\. overage spend/ })).toBeVisible()
+  // The skills table comes first; the two project tables carry the same spend column.
+  await expect(main.getByRole('button', { name: /Est\. overage spend/ }).first()).toBeVisible()
   await expect(main.getByRole('button', { name: /Write calls/ })).toBeVisible()
   // Recharts wraps long ticks into word <tspan>s, so match loosely.
   await expect(main.getByText(/Third-party/).first()).toBeVisible()
@@ -266,6 +267,33 @@ test('shows group activity, the plugin catalog, artifacts and the member directo
   await expect(attention.getByRole('cell', { name: 'Compliance API', exact: true })).toHaveCount(0)
   await expect(main.getByText('Includes 1 accepted risk')).toBeVisible()
   await expect(main).not.toContainText('NaN')
+})
+
+test('shows scan verdicts, the connector catalog, new-experience projects and cost by project', async ({ page }) => {
+  const main = page.getByRole('main')
+  await page.goto('/adoption?range=7d')
+  // Plugin catalog: the scan verdict with its reason, and how many plugins need review.
+  await expect(main.getByText('Binary that cannot be analyzed')).toBeVisible()
+  await expect(main).toContainText('plugins need review')
+  // Connector catalog: usage joined by name, tool limits, a blocked connector, a pending request.
+  await expect(main.getByRole('heading', { name: 'Connector catalog' })).toBeVisible()
+  await expect(main.getByRole('row', { name: /^Slack/ })).toContainText('1 ask each time, 1 blocked')
+  await expect(main.getByRole('row', { name: /^Gitlab/ })).toContainText('Blocked')
+  await expect(main.getByRole('row', { name: /^Figma/ })).toContainText('Pending')
+  await expect(main).toContainText('2 enabled connectors had no usage matched by name in this window: Linear, Internal Wiki')
+  // Projects in the new experience: unnamed projects are labeled, creators masked.
+  await expect(main.getByRole('heading', { name: 'Projects (new experience)' })).toBeVisible()
+  await expect(main.getByText('Private or unnamed').first()).toBeVisible()
+  await expect(main.getByRole('cell', { name: 'quarterly-forecast' })).toBeVisible()
+  await expect(main).not.toContainText('alice.kim@acme.com')
+  await expect(main).not.toContainText('NaN')
+
+  await page.goto('/cost?range=7d&group=Engineering')
+  await expect(main.getByRole('heading', { name: 'Cost by Project' })).toBeVisible()
+  await expect(main.getByRole('row', { name: /^Billing service refactor/ })).toContainText('Classic')
+  await expect(main.getByRole('row', { name: /^Private or unnamed/ })).toContainText('New experience')
+  // The project report cannot be narrowed to a group, and the card says so.
+  await expect(main).toContainText('This card is organization-wide')
 })
 
 test('labels single-day metrics, live cost and acceptance charts by what they show', async ({ page }) => {

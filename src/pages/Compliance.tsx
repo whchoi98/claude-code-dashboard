@@ -64,6 +64,14 @@ function actorDisplay(a: Actor): string {
 
 const shortId = (v: unknown) => (v ? String(v).slice(-8) : '')
 
+// Microsoft Purview sensitivity labels read from a file (2026-12). The feed
+// carries label GUIDs, not names, so the row says how many were found.
+function sensitivityLabelNote(ev: ActivityEvent): string {
+  const found = ev.purview_sensitivity_labels as { type?: string; labels?: unknown[] } | null | undefined
+  const n = (found?.type ?? 'found') === 'found' && Array.isArray(found?.labels) ? found.labels.length : 0
+  return n > 0 ? ` · ${n} sensitivity label${n === 1 ? '' : 's'}` : ''
+}
+
 // One-line table summary. File/document/artifact names are no longer in the
 // feed (2026-09-24), so those rows show the resource kind + short id.
 function eventSummary(ev: ActivityEvent): string {
@@ -78,8 +86,14 @@ function eventSummary(ev: ActivityEvent): string {
       return String(ev.provider ?? '')
     case 'claude_file_exported':
       return `file ${shortId(ev.claude_file_id)}${ev.export_destination ? ` → ${String(ev.export_destination)}` : ''}`
+    // Connector requests (2026-12): a member asked for a connector; an admin
+    // or key approved or dismissed the waiting requests.
+    case 'admin_request_created':
+      return String(ev.request_type ?? '')
+    case 'admin_connector_request_resolved':
+      return `${String(ev.decision ?? '')}${ev.resolved_count != null ? ` (${String(ev.resolved_count)})` : ''}`
     default:
-      if (/^claude_(file|project_file)_/.test(ev.type)) return `file ${shortId(ev.claude_file_id)}`
+      if (/^claude_(file|project_file)_/.test(ev.type)) return `file ${shortId(ev.claude_file_id)}${sensitivityLabelNote(ev)}`
       if (/^claude_project_document_/.test(ev.type)) return `doc ${shortId(ev.claude_project_document_id ?? ev.document_id)}`
       if (/^claude_artifact_/.test(ev.type)) return `${ev.artifact_type ? String(ev.artifact_type) : 'artifact'} ${shortId(ev.claude_artifact_version_id ?? ev.claude_artifact_id)}`
       if (/^claude_project_/.test(ev.type)) return `project ${shortId(ev.claude_project_id)}`
@@ -229,6 +243,7 @@ export function Compliance() {
           <KpiCard       label={t('audit.kpi.login')} value={fmtNum(derived.login)} hint={t('audit.kpi.login.hint')} />
           <KpiCard       label={t('audit.kpi.actors')} value={fmtNum(derived.uniqueActors)} hint={t('audit.kpi.actors.hint', { count: derived.apiCalls })} />
         </div>
+        <p className="-mt-3 text-[11px] text-ink-500">{t('audit.login_note')}</p>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-6">
           <ChartCard title={t('audit.top_types')}>

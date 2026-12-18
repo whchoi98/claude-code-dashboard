@@ -13,6 +13,7 @@ import { useFetch } from '../lib/api'
 import { useGroupScope } from '../lib/useGroupScope'
 import { useI18n, useT } from '../lib/i18n'
 import { fmtCompact, fmtNum, maskEmail, shortModel } from '../lib/format'
+import { modelColorScale } from '../lib/modelColors'
 import type { UserRecord } from '../types'
 import { chatOf } from '../lib/unified'
 
@@ -42,8 +43,6 @@ type RangePreset = 'all' | '30d' | '14d' | '7d'
 type Tab = 'overview' | 'model'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-const FALLBACK = ['#D97757', '#1F1E1D', '#8A8474', '#B75E40', '#D7D3C7', '#E69F7F', '#4CA371', '#CC7722']
 
 function todayUtc(offset = 0) {
   const d = new Date()
@@ -264,6 +263,8 @@ export function UserSearch() {
     .filter((m) => !csvModelKeys.has(m.model))
     .map((m) => ({ model: m.model, short: shortModel(m.model), spend: m.spend_usd, requests: m.requests }))
     .sort((a, b) => b.spend - a.spend)
+  // One color per model across both lists.
+  const colorOf = modelColorScale([...modelRowsSorted, ...liveOnlyModels].map((m) => m.model))
 
   // The bar chart plots SPEND from the live per-model rows so EVERY model the
   // user ran appears (e.g. Fable 5, absent from the CSV period). Falls back to
@@ -500,13 +501,13 @@ export function UserSearch() {
                     {liveByModel.loading ? t('user_search.cost.live_loading') : t('user_search.model.empty')}
                   </div>
                 )}
-                {modelRowsSorted.map((m, i) => {
+                {modelRowsSorted.map((m) => {
                   const share = totalTokensAllModels > 0 ? m.tokens / totalTokensAllModels : 0
                   return (
                     <div key={m.model} className="flex items-center gap-3 text-[12px]">
                       <div
                         className="w-3 h-3 rounded-sm shrink-0"
-                        style={{ background: FALLBACK[i % FALLBACK.length] }}
+                        style={{ background: colorOf(m.model) }}
                       />
                       <div className="flex-1 font-medium text-ink-700">{m.short}</div>
                       <div className="text-ink-500 tabular-nums">
@@ -525,11 +526,11 @@ export function UserSearch() {
                         ? t('user_search.model.live_added', { start: LIVE_MODEL_START })
                         : t('user_search.model.live_all', { start: LIVE_MODEL_START })}
                     </div>
-                    {liveOnlyModels.map((m, i) => (
+                    {liveOnlyModels.map((m) => (
                       <div key={m.model} className="flex items-center gap-3 text-[12px]">
                         <div
                           className="w-3 h-3 rounded-sm shrink-0"
-                          style={{ background: FALLBACK[(modelRowsSorted.length + i) % FALLBACK.length] }}
+                          style={{ background: colorOf(m.model) }}
                         />
                         <div className="flex-1 font-medium text-ink-700">{m.short}</div>
                         <div className="text-ink-500 tabular-nums">

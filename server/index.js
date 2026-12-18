@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 import { generateMock } from './mock.js'
 import { registerAwsRoutes, makeTtlCache, utcNextDay } from './aws.js'
-import { summarizeOrgDirectory, toPluginCatalog } from './directory.js'
+import { summarizeOrgDirectory, toPluginCatalog, toConnectorCatalog } from './directory.js'
 import { summarizePosture } from './posture.js'
 import { isIpAllowlistBlock, makeIpBlockTracker } from './ip-allowlist.js'
 import { maskEmailsDeep } from './chat-tools.js'
@@ -14,7 +14,7 @@ import { inflateUser, withUserShape } from './inflate.js'
 import { hasOrg2, orgFromReq, analyticsKeyFor, complianceKeyFor, adminKeyFor, s3PrefixFor, orgList } from './orgs.js'
 import { makeIdentityResolver } from './identity.js'
 import { parseLatestAvailable, recordEngagementLatest, engagementMaxDay, engagementBufferDays, summariesUpstreamParams, summariesRetryParams, summariesShortfallParams } from './freshness.js'
-import { AUDIT_UPSTREAM_PAGE, activitiesWindowParams, nextActivitiesCursor } from './compliance.js'
+import { AUDIT_UPSTREAM_PAGE, activitiesWindowParams, nextActivitiesCursor, emptyPageCursor, walkOutOfBudget } from './compliance.js'
 
 dotenv.config()
 
@@ -706,6 +706,46 @@ app.get('/api/analytics/users/groups', async (req, res) => {
   }
 })
 
+// Projects in the NEW projects experience (beta, 2026-11-30):
+// GET /v1/organizations/analytics/projects. A project there is one ongoing
+// conversation in which Claude starts a thread per task; its ids start with
+// `chan_`. The classic endpoint (/apps/chat/projects, the /projects/range
+// route above) reports classic projects only and no id appears on both, so
+// covering all project usage takes both calls — and classic figures fall as
+// people move over. Served in date-range ROLLUP mode: one row per project for
+// the whole window, an exact distinct-user count, and the window's summed
+// `estimated_overage_spend` / `attributed_list_price` (decimal strings in
+// cents). `distinct_session_count` is null on rollup rows. ending_date is
+// EXCLUSIVE upstream and both bounds follow the engagement horizon clamp.
+// Raw rows pass through — the page masks `created_by.email_address`.
+app.get('/api/analytics/session-projects', async (req, res) => {
+  try {
+    const org = orgFromReq(req)
+    const analyticsKey = analyticsKeyFor(org)
+    const endingDate = clampAnalyticsEnd(req.query.ending_date, analyticsKey)
+    const requestedStart = clampAnalyticsEnd(req.query.starting_date || todayUtc(-16), analyticsKey)
+    const startingDate = rangeDates(requestedStart <= endingDate ? requestedStart : endingDate, endingDate).slice(-MAX_RANGE_DAYS)[0] ?? endingDate
+    const range = { starting_date: startingDate, ending_date: endingDate }
+    if (!analyticsKey) return res.json({ source: 'mock', range, data: generateMock.sessionProjects(startingDate, endingDate).data })
+    const upstream = await fetchAllNextPage('/v1/organizations/analytics/projects', {
+      starting_date: startingDate,
+      ending_date: utcNextDay(endingDate),
+      limit: 1000,
+    }, analyticsKey, { signal: AbortSignal.timeout(30_000) }, 5)
+    if (!upstream.ok) {
+      return res.json({
+        source: 'upstream_error', range,
+        reason: `upstream ${upstream.status}: ${JSON.stringify(upstream.body).slice(0, 240)}`,
+        data: [],
+      })
+    }
+    res.json({ source: 'live', range, ...(upstream.truncated && { partial: true }), data: upstream.data })
+  } catch (err) {
+    console.error('[session-projects] unexpected failure:', err?.message || err)
+    res.status(500).json({ source: 'upstream_error', reason: 'internal_error', data: [] })
+  }
+})
+
 // ─── Admin API (optional — requires sk-ant-admin key) ───────────────────────
 
 app.get('/api/admin/claude-code', async (req, res) => {
@@ -837,6 +877,7 @@ async function walkActivities({ pagesCap, limit, eventType, maxRecords, starting
   let lastBody
   let stopReason = 'cap'  // cap | empty | has_more=false | starting_date | max | upstream_<status> | upstream_network | time_budget
   let partial = false
+  let emptyFollowed = 0  // empty pages followed so far — they count as progress for the time budget
   const t0 = Date.now()
   // Fixed for the whole walk (the cursor is bound to the query that made it):
   // past windows get a server-side created_at range, today-ending windows
@@ -848,7 +889,7 @@ async function walkActivities({ pagesCap, limit, eventType, maxRecords, starting
     // response past the CloudFront 60s window (undici's default timeout is
     // minutes, and the in-flight dedup would pin every follower to it).
     const left = budgetMs - (Date.now() - t0)
-    if (left < 2000 && aggregated.length > 0) { stopReason = 'time_budget'; partial = true; break }
+    if (walkOutOfBudget(left, aggregated.length, emptyFollowed)) { stopReason = 'time_budget'; partial = true; break }
     const params = {
       limit,
       ...windowParams,
@@ -877,7 +918,16 @@ async function walkActivities({ pagesCap, limit, eventType, maxRecords, starting
     }
     lastBody = upstream.body
     const pageData = Array.isArray(upstream.body?.data) ? upstream.body.data : []
-    if (pageData.length === 0) { stopReason = 'empty'; break }
+    if (pageData.length === 0) {
+      // An empty page that still claims more and moved the cursor is not the
+      // end (2026-12-08: pages can come back short of `limit`). pagesCap
+      // bounds how many of these the walk follows.
+      const skipTo = emptyPageCursor(upstream.body, afterId)
+      if (!skipTo) { stopReason = 'empty'; break }
+      afterId = skipTo
+      emptyFollowed++
+      continue
+    }
     aggregated.push(...pageData)
 
     // Stop walking back once the oldest event on this page predates the
@@ -1040,13 +1090,14 @@ app.get('/api/compliance/directory', async (req, res) => {
 })
 
 // ── Security posture: current result of every Security Center control ────
-// GET /v1/compliance/organizations/{uuid}/security_posture (beta, 2026-11-05;
+// GET /v1/compliance/organizations/{uuid}/security_posture (2026-11-05; out
+// of beta for Claude Enterprise since 2026-12-09;
 // read:compliance_org_data — the Analytics key carries it). One call reads
 // one linked organization, takes NO query parameters (any → 400) and is not
 // paginated. Results change only when an admin changes a setting or attests,
 // so the walk is cached for an hour per org behind the same failure cooldown
 // as the directory. A 404 is a definitive answer — the plan has no Security
-// posture, the page is switched off, or the beta is not served for this org —
+// posture, the page is switched off, or it is not served for this org —
 // and is cached as `available: false`; transient failures throw so the cache
 // keeps the last good walk. The shaper drops who attested and any comment.
 const postureCache = makeTtlCache({ ttlMs: 3_600_000, cap: 8 })
@@ -1092,12 +1143,14 @@ app.get('/api/compliance/security-posture', async (req, res) => {
   }
 })
 
-// ── Org plugin catalog (Plugins API, beta ce-plugins-2026-09-01) ──────────
+// ── Org plugin catalog (Plugins API) ──────────────────────────────────────
 // The Compliance key's read:compliance_org_data covers every Plugins API GET
 // (the Analytics key carries that scope too — complianceKeyFor falls back).
 // These calls count against the Admin API rate limits and record no audit
 // event (only member-owned version downloads do). 1h cache per org.
-const PLUGINS_BETA = { 'anthropic-beta': 'ce-plugins-2026-09-01' }
+// The API left beta on 2026-12-14: no `anthropic-beta` header (verified live
+// on both orgs 2026-12-18). Sending the old ce-plugins-2026-09-01 header
+// still works but switches `content_scan.reason` to its hyphen spelling.
 const pluginCatalogCache = makeTtlCache({ ttlMs: 3_600_000, cap: 8 })
 app.get('/api/plugins/catalog', async (req, res) => {
   const org = orgFromReq(req)
@@ -1107,8 +1160,8 @@ app.get('/api/plugins/catalog', async (req, res) => {
     const cacheKey = `${org}:plugin_catalog`
     const raw = await pluginCatalogCache(cacheKey, () => withFailureCooldown(cacheKey, async () => {
       const [plugins, marketplaces] = await Promise.all([
-        fetchAllNextPage('/v1/organizations/plugins', { limit: 100 }, key, { headers: PLUGINS_BETA }),
-        fetchAllNextPage('/v1/organizations/plugin_marketplaces', { limit: 100 }, key, { headers: PLUGINS_BETA }),
+        fetchAllNextPage('/v1/organizations/plugins', { limit: 100 }, key),
+        fetchAllNextPage('/v1/organizations/plugin_marketplaces', { limit: 100 }, key),
       ])
       if (!plugins.ok) {
         const e = new Error(`plugins ${plugins.status}`)
@@ -1121,6 +1174,66 @@ app.get('/api/plugins/catalog', async (req, res) => {
     res.json({ source: 'live', ...toPluginCatalog(raw.plugins, raw.marketplaces) })
   } catch (err) {
     res.json({ source: 'upstream_error', reason: `upstream ${err?.status ?? 0}`, plugins: [], marketplaces: [] })
+  }
+})
+
+// ── Org connector catalog (Admin API Connectors API, beta) ────────────────
+// Since 2026-12-09 a Compliance key's read:compliance_org_data covers the
+// Connectors API reads: the connectors the organization has added (on/off,
+// per-tool restrictions, managed sign-in), the connectors members asked for
+// (pending / approved / denied) and the request blocks. Every request needs
+// `anthropic-beta: ce-connectors-2026-09-16` — without it the endpoints answer
+// 404. Not available to organizations with HIPAA readiness enabled (404,
+// served as `available: false`). Reads record no audit activity; they count
+// against the Admin API rate limits. 1h cache per org, same failure cooldown
+// as the plugin catalog. The shaper reduces every member identity to a kind.
+const CONNECTORS_BETA = { 'anthropic-beta': 'ce-connectors-2026-09-16' }
+const connectorCatalogCache = makeTtlCache({ ttlMs: 3_600_000, cap: 8 })
+app.get('/api/connectors/catalog', async (req, res) => {
+  const org = orgFromReq(req)
+  const key = complianceKeyFor(org)
+  if (!key) return res.json({ source: 'mock', available: true, ...toConnectorCatalog(...generateMock.connectorCatalog()) })
+  try {
+    const cacheKey = `${org}:connector_catalog`
+    const raw = await connectorCatalogCache(cacheKey, () => withFailureCooldown(cacheKey, async () => {
+      const opts = { headers: CONNECTORS_BETA }
+      const [connectors, requests, blocks] = await Promise.all([
+        fetchAllNextPage('/v1/organizations/connectors', { limit: 100 }, key, opts),
+        fetchAllNextPage('/v1/organizations/connector_requests', { limit: 100 }, key, opts),
+        fetchAllNextPage('/v1/organizations/connector_request_blocks', { limit: 100 }, key, opts),
+      ])
+      if (!connectors.ok) {
+        // 403/404 is a definitive answer (scope, beta, or plan) — cache it
+        // instead of re-asking on every page view.
+        if (connectors.status === 403 || connectors.status === 404) return { unavailable: connectors.status }
+        const e = new Error(`connectors ${connectors.status}`)
+        e.status = connectors.status
+        throw e
+      }
+      // Requests and blocks are secondary listings — a failure keeps the
+      // catalog, but the response says the requests could not be read
+      // (`requests_available: false`): an empty list must not read as "no
+      // member asked". `partial` is only about a page-capped listing.
+      return {
+        connectors: connectors.data,
+        requests: requests.ok ? requests.data : [],
+        blocks: blocks.ok ? blocks.data : [],
+        requestsUnread: !requests.ok || !blocks.ok,
+        partial: Boolean(connectors.truncated || requests.truncated || blocks.truncated),
+      }
+    }))
+    if (raw.unavailable) {
+      return res.json({ source: 'live', available: false, reason: `upstream ${raw.unavailable}`, connectors: [], requests: [], counts: null })
+    }
+    res.json({
+      source: 'live',
+      available: true,
+      ...(raw.partial && { partial: true }),
+      ...(raw.requestsUnread && { requests_available: false }),
+      ...toConnectorCatalog(raw.connectors, raw.requests, raw.blocks),
+    })
+  } catch (err) {
+    res.json({ source: 'upstream_error', reason: `upstream ${err?.status ?? 0}`, connectors: [], requests: [], counts: null })
   }
 })
 

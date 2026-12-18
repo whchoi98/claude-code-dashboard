@@ -61,8 +61,12 @@ Non-obvious invariants:
 - **Never shrink a partition**: a day is complete only on an EMPTY page
   that doesn't claim `has_more:true`, or a SHORT page (fewer events than
   requested) with an explicit `has_more:false`. A full page whose flag says
-  false, or any page without the flag, is confirmed with one more request. A page/time cap, an empty page that still claims `has_more`, or a
-  zero-event day is recorded in `results.compliance_day_status`
+  false, or any page without the flag, is confirmed with one more request.
+  An empty page that claims `has_more:true` AND hands out a new `last_id`
+  is followed (since 2026-12-08 a page can hold fewer events than `limit`,
+  including none). A page/time cap, an empty page that claims `has_more`
+  without moving the cursor, or a zero-event day is recorded in
+  `results.compliance_day_status`
   (`incomplete_*` / `empty_not_written`; registered before the loop, so it
   survives a mid-run throw) and NOT written — the same-key
   PutObject would replace a complete file with a shorter one. Days run

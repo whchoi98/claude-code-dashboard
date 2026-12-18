@@ -1,7 +1,8 @@
 // Compliance activity-feed classification shared by the Audit (Compliance)
 // and Executive pages. Type names are taken from the Compliance API activity
 // enum (GET /v1/compliance/activities `activity_types[]`, 514 values as of
-// 2026-09) plus the Access Transparency types documented on their own page
+// 2026-09, about 1,100 by 2026-12 — every name below was re-checked against
+// it then) plus the Access Transparency types documented on their own page
 // (`anthropic_access`, `cmek_preserve`). The earlier hand-written sets used
 // names the API never emits (user_signed_in_sso, project_deleted, …), so the
 // Login KPI counted nothing. Unknown types stay 'info' — the feed adds types
@@ -21,7 +22,13 @@ export const RISK_TYPES: ReadonlySet<string> = new Set([
   // identity provider / SSO
   'org_sso_toggled', 'org_sso_connection_deleted', 'org_sso_connection_deactivated',
   'org_sso_provisioning_mode_changed', 'org_sso_group_role_mappings_updated',
+  'org_domain_sso_enforcement_updated',
   'sso_login_failed', 'magic_link_login_failed',
+  // step-up verification, trusted devices and session tokens: a failed
+  // re-authentication, an admin revoking a member's devices, a replayed token
+  'step_up_authentication_failed', 'org_user_trusted_devices_revoked', 'refresh_token_reused',
+  // a member's account was deleted (recorded for verified domains only)
+  'account_deleted',
   // credentials
   'api_key_created', 'platform_api_key_created',
   'admin_api_key_created', 'admin_api_key_updated', 'admin_api_key_deleted',
@@ -30,6 +37,22 @@ export const RISK_TYPES: ReadonlySet<string> = new Set([
   'org_data_export_started', 'org_data_export_completed', 'org_data_export_accessed',
   'org_members_exported', 'audit_log_export_started', 'audit_log_export_accessed',
   'claude_artifact_external_sharing_permission_updated',
+  // connectors (2026-12): a connector was added to or removed from the
+  // organization, an admin or key decided a member's connector request, the
+  // connector domain guard changed
+  'mcp_server_created', 'mcp_server_deleted', 'admin_connector_request_resolved',
+  'org_connector_domain_guard_updated',
+  // someone allowed (or stopped allowing) a plugin or skill whose content
+  // scan failed
+  'claude_plugin_security_scan_override_updated', 'claude_skill_security_scan_override_updated',
+  // Centralized Management (2026-12): organizations joined to / removed from a
+  // parent, and parent-level settings
+  'parent_organization_centralized_management_enrolled', 'parent_organization_centralized_management_unenrolled',
+  'parent_organization_child_attached', 'parent_organization_child_detached',
+  'parent_organization_settings_updated',
+  // customer-managed encryption keys and sensitivity labels
+  'org_external_key_created', 'org_external_key_updated', 'org_external_key_deleted',
+  'org_purview_sensitivity_label_updated',
   // org-wide security & retention settings
   'org_compliance_api_settings_updated',
   // Security posture (2026-11): someone attested, changed, renewed or cleared a
@@ -52,9 +75,13 @@ export const RISK_TYPES: ReadonlySet<string> = new Set([
 ])
 
 // Successful sign-ins and sign-outs. Failed attempts are RISK above;
-// `*_initiated` steps are not logins.
+// `*_initiated` steps are not logins. Since 2026-11-13 the feed records the
+// email-link, social and sign-out types only for members on a domain the
+// parent organization verified (SSO sign-ins are recorded as before), so this
+// count is a floor for organizations with members on other domains.
 export const LOGIN_TYPES: ReadonlySet<string> = new Set([
   'sso_login_succeeded', 'magic_link_login_succeeded', 'social_login_succeeded',
+  'apple_watch_login_succeeded',
   'user_logged_out',
 ])
 

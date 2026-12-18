@@ -81,8 +81,23 @@ Admin key), `s3PrefixFor(org)` (`''` vs `org2/`), `orgList()` (drives
   `group_by[]=product`, the SAME query the collector archives),
   `/api/compliance/directory` (organizations → users + `user_preferences`
   beta; 1h `makeTtlCache` per org because every listing is an audited read;
-  `no-store`), `/api/plugins/catalog` (Plugins API with
-  `anthropic-beta: ce-plugins-2026-09-01`, Compliance key, 1h cache).
+  `no-store`), `/api/plugins/catalog` (Plugins API, Compliance key, 1h
+  cache; no beta header since the API left beta on 2026-12-14 — without it
+  `content_scan.reason` arrives with underscores).
+  **2026-12 additions**: `/api/connectors/catalog` (Admin API Connectors API,
+  header `anthropic-beta: ce-connectors-2026-09-16`, Compliance key since
+  2026-12-09; connectors + requests + request blocks, 1h cache, 403/404
+  cached as `available: false`; a failed requests or blocks listing keeps the
+  catalog and sets `requests_available: false`, a page-capped listing sets
+  `partial: true`)
+  and `/api/analytics/session-projects` (projects in the new projects
+  experience — `/v1/organizations/analytics/projects` rollup mode,
+  horizon-clamped, exclusive end = end + 1). `walkActivities` keeps paging
+  over an EMPTY page while `has_more` is true and the cursor advances
+  (`emptyPageCursor` in `compliance.js`): since 2026-12-08 a page can hold
+  fewer events than `limit`. Followed empty pages count as progress for the
+  time budget (`walkOutOfBudget`) — otherwise a run of them would never stop
+  a foreground walk.
   Both 1h-cached reads go through `withFailureCooldown` (a failing org
   re-calls upstream at most every 5 min — directory listings are audited
   reads); the directory walk shares one 45 s abort budget and THROWS on
@@ -111,7 +126,13 @@ Admin key), `s3PrefixFor(org)` (`''` vs `org2/`), `orgList()` (drives
   (`summarizeOrgDirectory` — role counts + saved-instruction counts; the
   instruction TEXT only when `unmask` is true, ADR-0020) and
   `/api/plugins/catalog` (`toPluginCatalog` — owner ids / `created_by`
-  dropped). Unit-tested in `tests/server/test-directory.mjs`.
+  dropped; `scanVerdict` folds `content_scan {status, assessment}` into one
+  word — `pass` / `warn` / `fail` / `unknown` / `processing` / `errored` /
+  null — and `scanReason` keeps the reason) and `/api/connectors/catalog`
+  (`toConnectorCatalog` — per connector: source, enabled, managed sign-in,
+  the `*` default permission and COUNTS of tools limited to ask / blocked,
+  never tool names; who added a connector or decided a request is reduced
+  to a kind). Unit-tested in `tests/server/test-directory.mjs`.
 - **`cost-api.js`** — Usage and Cost Analytics API adapter (ADR-0023). The
   four report endpoints the cost features were built on are legacy since
   2026-10-29; `fetchCostSummary`, `fetchUserReport` and `fetchGroupCost`
@@ -131,6 +152,18 @@ Admin key), `s3PrefixFor(org)` (`''` vs `org2/`), `orgList()` (drives
   `group_by[]=actor` + `actor_types[]=user_actor`. Any new cost fetcher must
   go through the switch. Tests: `tests/server/test-cost-api-v2.mjs` (pure) and
   `test-cost-api-routes.mjs` (real routes against a stubbed upstream).
+  ONE exception to the switch: `/api/cost/projects` (`fetchProjectCost` in
+  aws.js, 2026-12) groups by `claude_project_id`, a dimension no legacy
+  report has — it calls the new API only, answers `available: false` on
+  400/403/404 or under a `CCD_COST_API=legacy` pin, and is org-wide only (the
+  upstream rejects the project dimension with an `rbac_group_id`).
+  `projectCostParamsV2` sends no time bucket (one row per project, a null id
+  = spend outside projects; ≤31 days per call, so it rides the usual chunks)
+  and `aggregateProjectCost` merges chunks, converts cents → USD and attaches
+  names from `fetchProjectNames` (both Analytics project endpoints, id prefix
+  `claude_proj_` = classic / `chan_` = new experience; 1 h per-org cache, 5
+  min after a failed listing). Rides the 10-min cost cache without keep-warm.
+  Tests: `tests/server/test-cost-projects.mjs`.
 - **`posture.js`** — pure shaper for `/api/compliance/security-posture`
   (index.js): `summarizePosture` turns the Security posture endpoint's
   controls into counts + sections (worst rating first) and DROPS
@@ -138,8 +171,10 @@ Admin key), `s3PrefixFor(org)` (`''` vs `org2/`), `orgList()` (drives
   `maskEmailsDeep` as `maskText` unless `req.identity.unmask`, so an email
   inside a control's value is masked like everywhere else. The upstream call
   takes NO query parameters (any → 400); 404 is cached as `available: false`.
-  Same 1 h cache + failure cooldown as the directory. Tests:
-  `tests/server/test-posture.mjs`.
+  Same 1 h cache + failure cooldown as the directory. `counts.not_evaluated`
+  = controls whose status is `not_evaluated` (the setting could not be read;
+  their rating is `descriptive`, so without this count they pass as
+  informational). Tests: `tests/server/test-posture.mjs`.
 - **`ip-allowlist.js`** — `isIpAllowlistBlock(status, body)` recognizes the
   organization IP-allowlist refusal (403 `permission_error`, "…allowed
   range") and `makeIpBlockTracker` remembers it per key; `fetchJson` records
@@ -162,9 +197,13 @@ Admin key), `s3PrefixFor(org)` (`''` vs `org2/`), `orgList()` (drives
   `AUDIT_UPSTREAM_PAGE` (1000-event upstream pages; fixed within a walk),
   `activitiesWindowParams()` (server-side `created_at.gte/lt` for windows
   ending BEFORE today — today-ending preset windows stay unfiltered so they
-  share one page chain) and `nextActivitiesCursor()` (documented `last_id`,
-  falling back to the last event id). Unit-tested in
-  `tests/server/test-compliance-walk.mjs`.
+  share one page chain), `nextActivitiesCursor()` (documented `last_id`,
+  falling back to the last event id) and `emptyPageCursor()` (the cursor to
+  follow past an empty page: only when `has_more` is true AND `last_id`
+  moved — anything else ends the walk, so a repeating cursor cannot loop)
+  and `walkOutOfBudget()` (the walk's time-budget stop: always one request,
+  then events or followed empty pages both count as progress).
+  Unit-tested in `tests/server/test-compliance-walk.mjs`.
 - **`identity.js`** — identity-aware masking (ADR-0020).
   `makeIdentityResolver({ userPoolId, clientId, region })` verifies the
   Cognito ID token from the `ccd_id` HttpOnly cookie (CloudFront `ALL_VIEWER`

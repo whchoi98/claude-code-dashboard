@@ -11,6 +11,7 @@ import { chatMessagesOf, coworkTotalsOf } from './unified.js'
 import {
   COST_API_BETA, v2PathFor, dailyReportParamsV2, userReportParamsV2,
   flattenV2Row, rowsToDailyBuckets, makeCostApiSwitch,
+  projectCostParamsV2, aggregateProjectCost,
 } from './cost-api.js'
 import {
   AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand, GetQueryResultsCommand,
@@ -1843,7 +1844,7 @@ export function registerAwsRoutes(app, { fetchAnalytics }) {
   // fetchUserReport family, /cost/spend-limits): 10-min TTL +
   // stale-while-revalidate + in-flight dedup (see makeTtlCache). Well inside
   // the upstream's ~4h data_refreshed_at watermark.
-  const cachedCost = makeTtlCache({ ttlMs: 600_000, cap: hasOrg2() ? 80 : 40 })
+  const cachedCost = makeTtlCache({ ttlMs: 600_000, cap: hasOrg2() ? 96 : 48 })
   // Keep-warm: every cachedWarm key self-registers with its fetcher, and an
   // 8-min loop (< the 10-min TTL) re-refreshes keys accessed within the last
   // 6h — so under real usage the cache never goes cold OR SWR-stale, on
@@ -2110,6 +2111,119 @@ export function registerAwsRoutes(app, { fetchAnalytics }) {
         return res.status(503).json({ error: 'rbac_groups_unavailable', message: err.upstream?.error?.message || 'RBAC group data temporarily unavailable upstream.' })
       }
       res.status(502).json({ error: 'upstream_error', message: err?.message || String(err), upstream: err?.upstream })
+    }
+  })
+
+  // Project names for the project-spend report. The cost API answers in ids;
+  // the documented lookup is the Analytics project endpoint that matches the
+  // id — classic `claude_proj_…` → apps/chat/projects, `chan_…` (the new
+  // projects experience) → projects — in date-range rollup mode. Both list
+  // only projects with ACTIVITY in the range, so the lookup always spans the
+  // last 85 days instead of the cost window: a project that spent today has
+  // nearly always been used before the engagement horizon. `ending_date` is
+  // left out (it defaults to the latest served day, so no horizon clamp).
+  // Best effort: two engagement requests per org per hour; a failed listing
+  // keeps the names already known and is retried after 5 minutes.
+  const projectNameCaches = new Map()    // org → { at, ok, byId }
+  const projectNameInflight = new Map()  // org → promise
+  async function loadProjectNames(org) {
+    const apiUrl = process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com'
+    const headers = { 'x-api-key': analyticsKeyFor(org), 'anthropic-version': process.env.ANTHROPIC_VERSION || '2023-06-01' }
+    const start = new Date(Date.now() - 85 * 86_400_000).toISOString().slice(0, 10)
+    const byId = { ...(projectNameCaches.get(org)?.byId || {}) }
+    const listing = async (path) => {
+      let page = null
+      for (let i = 0; i < 5; i++) {
+        const params = new URLSearchParams({ starting_date: start, limit: '1000' })
+        if (page) params.set('page', page)
+        const res = await fetch(`${apiUrl}${path}?${params.toString()}`, { headers, signal: AbortSignal.timeout(30_000) })
+        if (!res.ok) throw new Error(`${path} ${res.status}`)
+        const body = await res.json()
+        for (const p of body?.data || []) {
+          if (p?.project_id) byId[p.project_id] = { name: p.project_name || null, status: p.project_status ?? null }
+        }
+        if (!body?.next_page) return
+        page = body.next_page
+      }
+    }
+    const results = await Promise.allSettled([
+      listing('/v1/organizations/analytics/apps/chat/projects'),
+      listing('/v1/organizations/analytics/projects'),
+    ])
+    const failed = results.filter((r) => r.status === 'rejected')
+    for (const f of failed) console.warn(`[cost/projects] ${org}: project name lookup failed:`, f.reason?.message || f.reason)
+    projectNameCaches.set(org, { at: Date.now(), ok: failed.length === 0, byId })
+    return byId
+  }
+  function fetchProjectNames(org = 'primary') {
+    const cached = projectNameCaches.get(org)
+    if (cached && Date.now() - cached.at < (cached.ok ? 3_600_000 : 300_000)) return Promise.resolve(cached.byId)
+    if (!projectNameInflight.has(org)) {
+      projectNameInflight.set(org, loadProjectNames(org)
+        .catch(() => projectNameCaches.get(org)?.byId || {})
+        .finally(() => projectNameInflight.delete(org)))
+    }
+    return projectNameInflight.get(org)
+  }
+
+  // Spend by claude.ai project (Usage and Cost Analytics API,
+  // group_by[]=claude_project_id — 2026-12-10). No legacy report has this
+  // dimension, so there is nothing for the costApi switch to fall back to:
+  // the call goes to the new API only, and a rejection (400/403/404: beta
+  // withdrawn, grouping not enabled for the org) or a CCD_COST_API=legacy pin
+  // answers `available: false` instead of an error. Transient failures throw
+  // so the TTL cache keeps the last good answer.
+  async function fetchProjectCost(starting, ending, org = 'primary') {
+    const { chunks, starting: effStarting, clamped } = splitCostWindow(starting, ending)
+    const period = { starting_date: effStarting, ending_date: ending }
+    const unavailable = (reason) => ({ source: 'live', available: false, reason, period, projects: [], unassigned: null })
+    if (costApi.mode === 'legacy') return unavailable('legacy_pinned')
+    const apiUrl = process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com'
+    const headers = {
+      'x-api-key': analyticsKeyFor(org),
+      'anthropic-version': process.env.ANTHROPIC_VERSION || '2023-06-01',
+      'anthropic-beta': COST_API_BETA,
+    }
+    const got = await fetchReportPagesChunked(
+      (s, e) => `${apiUrl}${v2PathFor('cost_report')}?${projectCostParamsV2(s, utcNextDay(e)).toString()}`,
+      headers,
+      chunks,
+    )
+    if (!got.ok) {
+      if (got.status === 400 || got.status === 403 || got.status === 404) return unavailable(`upstream ${got.status}`)
+      const e = new Error(`cost(claude_project_id) ${got.status}`)
+      e.status = got.status
+      throw e
+    }
+    return {
+      source: 'live',
+      available: true,
+      period,
+      data_refreshed_at: got.body.data_refreshed_at ?? null,
+      ...(clamped && { window_clamped: true }),
+      ...aggregateProjectCost(got.body.data, await fetchProjectNames(org)),
+    }
+  }
+
+  // GET /api/cost/projects — org spend by claude.ai project over the selected
+  // range (same window rules as /cost/live: buffer days served partial, >31
+  // days chunked). Org-wide only: the upstream cannot combine the project
+  // dimension with an RBAC group. Rides the 10-min cost cache WITHOUT
+  // keep-warm registration — the card is a secondary view, and one request
+  // per ≤31-day chunk on first view is cheap.
+  router.get('/cost/projects', async (req, res) => {
+    const org = orgFromReq(req)
+    if (!analyticsKeyFor(org)) {
+      return res.status(400).json({ error: 'analytics_key_required', message: 'ANTHROPIC_ANALYTICS_KEY is required for project cost.' })
+    }
+    const { starting, ending } = resolveUserCostWindow({
+      starting_date: req.query.starting_date, ending_date: req.query.ending_date,
+    })
+    try {
+      res.json(await cachedCost(`${org}:cost/projects:${starting}:${ending}`, () => fetchProjectCost(starting, ending, org)))
+    } catch (err) {
+      console.warn(`[cost/projects] ${org}: upstream failure:`, err?.message || err)
+      res.status(502).json({ error: 'upstream_error', message: err?.message || String(err) })
     }
   })
 

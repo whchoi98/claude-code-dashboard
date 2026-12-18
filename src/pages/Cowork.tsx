@@ -9,6 +9,7 @@ import { RangeCoverageNote } from '../components/RangeCoverageNote'
 import { badgeSource } from '../lib/format'
 import { GroupScopeNote } from '../components/GroupScopeNote'
 import { UnifiedNote } from '../components/UnifiedNote'
+import { UpstreamChangeNote } from '../components/UpstreamChangeNote'
 import { KpiCard } from '../components/KpiCard'
 import { ChartCard } from '../components/ChartCard'
 import { DateRangeControl } from '../components/DateRangeControl'
@@ -145,6 +146,7 @@ export function Cowork() {
           dimension) and ignore the group — flag it like Cost does. */}
       <GroupScopeNote variant="partial" />
       <UnifiedNote share={agg.unifiedShare} kind="cowork" />
+      <UpstreamChangeNote surface="cowork" startingDate={range.startingDate} endingDate={range.endingDate} />
       <div className="p-4 lg:p-8 print:p-8 space-y-6">
         <div className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-4">
           <KpiCard accent label={t('cowork.kpi.active_users')} value={fmtNum(agg.activeUsers)} hint={t('cowork.kpi.active_users.hint')} />

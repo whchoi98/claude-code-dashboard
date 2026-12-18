@@ -47,3 +47,25 @@ export function nextActivitiesCursor(body, pageData) {
   const last = Array.isArray(pageData) ? pageData[pageData.length - 1] : undefined
   return last?.id
 }
+
+// Since 2026-12-08 a page can hold FEWER than `limit` activities while
+// `has_more` is still true (the feed filters what a key may read after it
+// cuts the page), so only `has_more: false` ends a walk. That includes a page
+// with nothing on it: when it still claims more and hands back a cursor that
+// moved, the walk goes on from that cursor. Returns that cursor, or null when
+// the empty page is the end — no `has_more: true`, no cursor, or the same
+// cursor again (following it would repeat the request forever).
+export function emptyPageCursor(body, currentCursor) {
+  if (body?.has_more !== true) return null
+  const next = typeof body?.last_id === 'string' && body.last_id ? body.last_id : null
+  return next && next !== currentCursor ? next : null
+}
+
+// Time-budget stop for the walk. A walk that has fetched nothing yet always
+// gets its first request (a first-page failure must surface as an error, not
+// as an empty partial); after that, events AND empty pages already followed
+// both count as progress. Without the second term a run of empty pages that
+// keep claiming more would never hit the budget, and a foreground walk would
+// run past the CloudFront 60 s origin timeout.
+export const walkOutOfBudget = (leftMs, eventsSoFar, emptyPagesFollowed) =>
+  leftMs < 2000 && (eventsSoFar > 0 || emptyPagesFollowed > 0)

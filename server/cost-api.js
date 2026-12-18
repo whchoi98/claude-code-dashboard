@@ -70,6 +70,64 @@ export function userReportParamsV2(s, endExclusive, groupBy = null) {
   return params
 }
 
+// Spend by claude.ai project (2026-12-10): group_by[]=claude_project_id and
+// NO time bucket → one row per project for the whole window, plus one row
+// with a null id for usage outside any project. Limits that shape the query:
+// project grouping alone spans at most 31 days (the callers' ≤31-day chunks
+// fit), adding another dimension cuts that to 3 days, and it cannot be
+// combined with an rbac_group_id group-by or filter — so there is no
+// group-scoped variant of this report.
+export function projectCostParamsV2(s, endExclusive) {
+  const params = new URLSearchParams({
+    starting_at: `${s}T00:00:00Z`,
+    ending_at: `${endExclusive}T00:00:00Z`,
+    limit: String(V2_ROW_LIMIT),
+  })
+  params.append('group_by[]', 'claude_project_id')
+  return params
+}
+
+const usd = (cents) => (parseFloat(cents ?? '0') || 0) / 100
+const round4 = (n) => Number(n.toFixed(4))
+
+/**
+ * Project-grouped cost rows (one or more ≤31-day chunks) → per-project totals.
+ *
+ * `amount` is the cost after discounts and before credits, `list_amount` the
+ * same usage at list prices; both are decimal strings in cents. An id that
+ * starts with `chan_` is a project in the new projects experience, anything
+ * else a classic project (`claude_proj_`). `nameById[id]` = { name, status }
+ * comes from the two Analytics project endpoints; a project they do not list,
+ * or list without a name (private, deleted, unnamed), keeps `name: null`.
+ * The rows add up to the ungrouped total, so `share` is of ALL spend in the
+ * window, not only of spend inside projects.
+ */
+export function aggregateProjectCost(rows, nameById = {}) {
+  const byId = new Map()
+  const unassigned = { spend_usd: 0, list_usd: 0, requests: 0 }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const id = row?.group?.claude_project_id || null
+    const acc = id ? (byId.get(id) ?? { project_id: id, spend_usd: 0, list_usd: 0, requests: 0 }) : unassigned
+    acc.spend_usd = round4(acc.spend_usd + usd(row?.cost?.amount))
+    // No list price on a row → the amount stands in (same rule as the per-user mappers).
+    acc.list_usd = round4(acc.list_usd + usd(row?.cost?.list_amount ?? row?.cost?.amount))
+    acc.requests += Number(row?.cost?.requests) || 0
+    if (id) byId.set(id, acc)
+  }
+  const inProjects = round4([...byId.values()].reduce((a, p) => a + p.spend_usd, 0))
+  const total = round4(inProjects + unassigned.spend_usd)
+  const projects = [...byId.values()]
+    .map((p) => ({
+      ...p,
+      kind: p.project_id.startsWith('chan_') ? 'new' : 'classic',
+      name: nameById[p.project_id]?.name || null,
+      status: nameById[p.project_id]?.status ?? null,
+      share: total > 0 ? Number((p.spend_usd / total).toFixed(4)) : 0,
+    }))
+    .sort((a, b) => b.spend_usd - a.spend_usd || a.project_id.localeCompare(b.project_id))
+  return { projects, unassigned, total_spend_usd: total, project_spend_usd: inProjects }
+}
+
 // { group: {dims}, cost|usage: {metrics} } → { ...dims, ...metrics } — the
 // shape of a legacy `results[]` entry / legacy per-user row. The one value
 // that differs between the families is Claude Tag's product id: the legacy

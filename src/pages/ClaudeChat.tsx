@@ -7,6 +7,7 @@ import { PageHeader } from '../components/PageHeader'
 import { GroupTabs } from '../components/GroupTabs'
 import { RangeCoverageNote } from '../components/RangeCoverageNote'
 import { UnifiedNote } from '../components/UnifiedNote'
+import { UpstreamChangeNote } from '../components/UpstreamChangeNote'
 import { badgeSource } from '../lib/format'
 import { KpiCard } from '../components/KpiCard'
 import { ChartCard } from '../components/ChartCard'
@@ -119,6 +120,7 @@ export function ClaudeChat() {
       <GroupTabs />
       <RangeCoverageNote resp={users.data} />
       <UnifiedNote share={agg.unifiedShare} kind="chat" />
+      <UpstreamChangeNote surface="chat" startingDate={range.startingDate} endingDate={range.endingDate} />
       <div className="p-4 lg:p-8 print:p-8 space-y-6">
         <div className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-4">
           <KpiCard accent label={t('claude_chat.kpi.active_users')} value={fmtNum(agg.activeUsers)} hint={t('claude_chat.kpi.active_users.hint')} />

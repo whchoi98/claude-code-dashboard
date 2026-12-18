@@ -8,8 +8,11 @@ import { RangeCoverageNote } from '../components/RangeCoverageNote'
 import { badgeSource } from '../lib/format'
 import { GroupScopeNote } from '../components/GroupScopeNote'
 import { UnifiedNote } from '../components/UnifiedNote'
+import { UpstreamChangeNote } from '../components/UpstreamChangeNote'
 import { PluginCatalogCard } from '../components/PluginCatalogCard'
 import { ArtifactsCard } from '../components/ArtifactsCard'
+import { ConnectorCatalogCard, connectorUsageIndex } from '../components/ConnectorCatalogCard'
+import { SessionProjectsCard } from '../components/SessionProjectsCard'
 import { ChartCard } from '../components/ChartCard'
 import { DateRangeControl } from '../components/DateRangeControl'
 import { LoadingState, ErrorState } from '../components/LoadingState'
@@ -46,6 +49,7 @@ const centsOf = (v: string | null | undefined) => {
   return Number.isFinite(n) ? n : null
 }
 type ProjectRow = Pick<ChatProject, 'project_id' | 'project_name' | 'message_count' | 'distinct_conversation_count' | 'distinct_user_count' | 'created_by'>
+  & { overageCents: number | null; listCents: number | null }
 
 // An item is "stale within the window" if it had usage in the earlier
 // half of the window but none in the more recent half — declining
@@ -191,8 +195,17 @@ export function Adoption() {
     [pluginRows],
   )
 
+  // Window usage by folded connector name — joins the org connector catalog
+  // card (Users = peak day, uses = Chat + Code + Cowork).
+  const connectorUsageByName = useMemo(
+    () => connectorUsageIndex(connectorRows.map((r) => ({ name: r.name, label: r.label, users: r.Users, uses: r.Chat + r.Code + r.Cowork }))),
+    [connectorRows],
+  )
+
   // Same uniqueness caveat as skills/connectors. project_name and created_by
-  // are taken from the latest day to handle mid-window renames.
+  // are taken from the latest day to handle mid-window renames. Spend fields
+  // (decimal-string cents) sum across days and stay null until some day
+  // reported a number.
   const projectRows = useMemo<ProjectRow[]>(() => {
     const by = new Map<string, ProjectRow>()
     for (const day of projects.data?.days ?? []) {
@@ -206,8 +219,12 @@ export function Adoption() {
             distinct_conversation_count: p.distinct_conversation_count,
             distinct_user_count: p.distinct_user_count,
             created_by: p.created_by,
+            overageCents: centsOf(p.estimated_overage_spend),
+            listCents: centsOf(p.attributed_list_price),
           })
         } else {
+          cur.overageCents = addNullable(cur.overageCents, centsOf(p.estimated_overage_spend))
+          cur.listCents    = addNullable(cur.listCents, centsOf(p.attributed_list_price))
           cur.message_count += p.message_count
           cur.distinct_conversation_count += p.distinct_conversation_count
           cur.distinct_user_count = Math.max(cur.distinct_user_count, p.distinct_user_count)
@@ -218,6 +235,7 @@ export function Adoption() {
     }
     return Array.from(by.values()).sort((a, b) => b.message_count - a.message_count).slice(0, 10)
   }, [projects.data])
+  const projectSpendReported = useMemo(() => projectRows.some((r) => r.overageCents != null || r.listCents != null), [projectRows])
 
   if (skills.loading || connectors.loading || projects.loading || plugins.loading) return <LoadingState />
   if (skills.error) return <ErrorState error={skills.error} onRetry={skills.refetch} />
@@ -237,6 +255,7 @@ export function Adoption() {
       <RangeCoverageNote resp={[skills.data, connectors.data, projects.data, plugins.data]} />
       <GroupScopeNote />
       <UnifiedNote share={unifiedShare} kind="adoption" />
+      <UpstreamChangeNote surface="adoption" startingDate={range.startingDate} endingDate={range.endingDate} />
       <div className="p-4 lg:p-8 print:p-8 space-y-6">
         <ChartCard title={t('adopt.skills')} subtitle={t('adopt.skills.sub')}>
           <ResponsiveContainer width="100%" height={Math.max(220, skillRows.length * 32)}>
@@ -284,6 +303,8 @@ export function Adoption() {
           {connectorCallsReported && <ConnectorCallsTable rows={connectorRows} t={t} />}
         </ChartCard>
 
+        <ConnectorCatalogCard usageByName={connectorUsageByName} />
+
         <ChartCard title={t('adopt.plugins')} subtitle={t('adopt.plugins.sub')}>
           {pluginRows.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-ink-400">{t('adopt.plugins.empty')}</div>
@@ -317,8 +338,10 @@ export function Adoption() {
 
         <ArtifactsCard startingDate={range.startingDate} endingDate={range.endingDate} />
 
+        <SessionProjectsCard startingDate={range.startingDate} endingDate={range.endingDate} />
+
         <ChartCard title={t('adopt.projects')} subtitle={t('adopt.projects.sub')}>
-          <ProjectTable rows={projectRows} t={t} />
+          <ProjectTable rows={projectRows} t={t} showSpend={projectSpendReported} />
         </ChartCard>
       </div>
     </div>
@@ -439,13 +462,15 @@ function ConnectorCallsTable({ rows, t }: { rows: ConnectorRow[]; t: (k: any, p?
   )
 }
 
-function ProjectTable({ rows, t }: { rows: ProjectRow[]; t: (k: any, p?: any) => string }) {
-  type K = 'project' | 'users' | 'convos' | 'messages' | 'created'
+function ProjectTable({ rows, t, showSpend }: { rows: ProjectRow[]; t: (k: any, p?: any) => string; showSpend: boolean }) {
+  type K = 'project' | 'users' | 'convos' | 'messages' | 'overage' | 'list' | 'created'
   const accessors: Record<K, (p: ProjectRow) => string | number | null | undefined> = {
     project:  (p) => p.project_name,
     users:    (p) => p.distinct_user_count,
     convos:   (p) => p.distinct_conversation_count,
     messages: (p) => p.message_count,
+    overage:  (p) => p.overageCents,
+    list:     (p) => p.listCents,
     created:  (p) => p.created_by?.email_address,
   }
   const { rows: sorted, sortKey, sortDir, toggle } = useSortable<ProjectRow, K>(rows, accessors, {
@@ -463,6 +488,8 @@ function ProjectTable({ rows, t }: { rows: ProjectRow[]; t: (k: any, p?: any) =>
             <Th label={t('adopt.col.users')}   k="users" />
             <Th label={t('adopt.col.convos')}  k="convos" />
             <Th label={t('adopt.col.messages')} k="messages" />
+            {showSpend && <Th label={t('adopt.col.overage')} k="overage" />}
+            {showSpend && <Th label={t('adopt.col.list_value')} k="list" />}
             <Th label={t('adopt.col.created')} k="created"  align="left" />
           </tr>
         </thead>
@@ -473,6 +500,8 @@ function ProjectTable({ rows, t }: { rows: ProjectRow[]; t: (k: any, p?: any) =>
               <td className="px-4 py-2 text-right tabular-nums">{fmtNum(p.distinct_user_count)}</td>
               <td className="px-4 py-2 text-right tabular-nums">{fmtNum(p.distinct_conversation_count)}</td>
               <td className="px-4 py-2 text-right tabular-nums text-claude-600 font-medium">{fmtNum(p.message_count)}</td>
+              {showSpend && <td className="px-4 py-2 text-right tabular-nums">{fmtCents(p.overageCents)}</td>}
+              {showSpend && <td className="px-4 py-2 text-right tabular-nums text-ink-500">{fmtCents(p.listCents)}</td>}
               <td className="px-4 py-2 text-ink-500">{maskEmail(p.created_by?.email_address)}</td>
             </tr>
           ))}

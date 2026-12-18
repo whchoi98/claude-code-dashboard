@@ -31,7 +31,7 @@ type OrgPosture = {
   evaluated_at?: string | null
   total?: number
   rated?: number
-  counts?: Counts & { accepted_risk: number }
+  counts?: Counts & { accepted_risk: number; not_evaluated?: number }
   sections?: Section[]
 }
 type PostureResp = { source: string; reason?: string; stale?: boolean; truncated?: boolean; orgs: OrgPosture[] }
@@ -108,6 +108,11 @@ function OrgPostureSection({ org, showName }: { org: OrgPosture; showName: boole
         <KpiCard label={t('posture.kpi.descriptive')} value={fmtNum(c.descriptive)} hint={t('posture.kpi.descriptive.hint')} />
       </div>
       {org.evaluated_at && <p className="mt-2 text-[11px] text-ink-500">{t('posture.evaluated', { time: utcMinute(org.evaluated_at) })}</p>}
+      {(c.not_evaluated ?? 0) > 0 && (
+        <p role="note" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          {t('posture.not_evaluated', { n: fmtNum(c.not_evaluated ?? 0) })}
+        </p>
+      )}
 
       <div className="mt-4">
         <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-500">{t('posture.attention')}</div>

@@ -322,11 +322,45 @@ export const generateMock = {
         distinct_user_count: users,
         distinct_conversation_count: convos,
         message_count: Math.floor(convos * (3 + rand() * 8)),
+        // Spend fields arrive as decimal strings in cents (USD).
+        estimated_overage_spend: (convos * 37.5).toFixed(2),
+        attributed_list_price: (convos * 41.25).toFixed(2),
+        currency: 'USD',
         created_at: '2026-01-12T00:00:00Z',
         created_by: { id: USERS[i % USERS.length].id, email_address: USERS[i % USERS.length].email },
       }
     })
     return { data, has_more: false, next_page: null }
+  },
+
+  // analytics/projects (the new projects experience, 2026-11-30) in date-range
+  // rollup mode: one row per project and product, sums over the window.
+  // `distinct_session_count` is null in rollup mode; a private, deleted or
+  // unnamed project has a null name; ids start with `chan_`.
+  sessionProjects(startingDate, endingDate) {
+    const rand = rng(hashSeed(`${startingDate}:${endingDate}`) ^ 0x5E55)
+    const days = Math.max(1, Math.round((Date.parse(`${endingDate}T00:00:00Z`) - Date.parse(`${startingDate}T00:00:00Z`)) / 86400000) + 1)
+    const names = ['quarterly-forecast', 'vendor-review', null, 'onboarding-kit', 'incident-postmortems']
+    const data = names.map((name, i) => {
+      const users = Math.floor(1 + rand() * 6)
+      const messages = Math.floor(users * days * (2 + rand() * 6))
+      const list = messages * (18 + i * 3)
+      return {
+        project_id: `chan_mock${String(i + 1).padStart(4, '0')}`,
+        project_name: name,
+        project_status: i === 4 ? 'archived' : 'active',
+        product: i === 3 ? 'claude_code' : 'chat_cowork_unified',
+        distinct_user_count: users,
+        distinct_session_count: null,
+        message_count: messages,
+        estimated_overage_spend: (list * 0.9).toFixed(2),
+        attributed_list_price: list.toFixed(2),
+        currency: 'USD',
+        created_at: '2026-12-01T00:00:00Z',
+        created_by: { type: 'user', user_id: USERS[i % USERS.length].id, email_address: USERS[i % USERS.length].email },
+      }
+    })
+    return { data, next_page: null }
   },
 
   // users endpoint, rollup mode + group_by[]=rbac_group_id: one row per
@@ -416,10 +450,45 @@ export const generateMock = {
       owner: i === 3 ? { type: 'user', user_id: USERS[3].id } : { type: 'organization' },
       marketplace_id: marketplaces[i % 2].id,
       organization_installation_preference: prefs[i], organization_installation_preference_inherited: i !== 0,
-      content_scan: { status: i === 2 ? 'flagged' : 'passed' }, reach: i % 2 ? 'local' : 'remote',
+      // Scan result = `assessment` of a completed scan; plugin 4 was never scanned.
+      content_scan: i === 3 ? null : { status: 'completed', assessment: i === 2 ? 'warn' : 'pass', reason: i === 2 ? 'unanalyzable_binary' : null },
+      reach: ['contained', 'privileged', 'remote', 'contained'][i],
       created_at: '2026-09-01T00:00:00Z', updated_at: '2026-10-15T00:00:00Z',
     }))
     return [plugins, marketplaces]
+  },
+
+  // Connectors API listings (connectors, connector_requests,
+  // connector_request_blocks) in their upstream shapes. Names line up with the
+  // usage mock (CONNECTORS) so the catalog's "used in this window" join works;
+  // `linear` and `internal-wiki` are enabled but never used.
+  connectorCatalog() {
+    const title = (n) => n.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
+    const directory = [...CONNECTORS, 'linear'].map((name, i) => ({
+      type: 'connector', id: `mcpsrv_mock_${i + 1}`, name: title(name),
+      installation_source: 'directory', enabled: name !== 'gitlab', managed_auth: i === 0,
+      url: `https://mcp.example.com/${name}`,
+      directory_connector: { id: `mcpd_mock_${i + 1}`, name: title(name), url: `https://mcp.example.com/${name}` },
+      tool_policies: name === 'gitlab' ? [{ tool_name: '*', max_permission: 'blocked' }]
+        : name === 'slack' ? [{ tool_name: 'post_message', max_permission: 'ask' }, { tool_name: 'delete_message', max_permission: 'blocked' }]
+          : [],
+      created_by: i % 3 === 0 ? null : { type: 'user_actor', user_id: USERS[i].id, name: 'Mock Owner', email_address: USERS[i].email },
+      created_at: '2026-10-02T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+    }))
+    const custom = {
+      type: 'connector', id: 'mcpsrv_mock_custom', name: 'Internal Wiki', installation_source: 'custom',
+      enabled: true, managed_auth: false, url: 'https://wiki.acme.com/mcp', directory_connector: null, tool_policies: [],
+      created_by: { type: 'user_actor', user_id: USERS[1].id, name: 'Mock Owner', email_address: USERS[1].email },
+      created_at: '2026-11-05T00:00:00Z', updated_at: '2026-11-05T00:00:00Z',
+    }
+    const requests = [
+      { type: 'connector_request', directory_connector: { id: 'mcpd_mock_figma', name: 'Figma' }, status: 'pending', blocked: false,
+        connector_id: null, created_at: '2026-12-09T03:00:00Z', latest_requested_at: '2026-12-15T08:00:00Z', resolved_at: null, resolved_by: null },
+      { type: 'connector_request', directory_connector: { id: 'mcpd_mock_8', name: 'Linear' }, status: 'approved', blocked: false,
+        connector_id: 'mcpsrv_mock_8', created_at: '2026-12-02T01:00:00Z', latest_requested_at: '2026-12-02T01:00:00Z',
+        resolved_at: '2026-12-03T02:00:00Z', resolved_by: { type: 'user_actor', user_id: USERS[0].id, name: 'Mock Owner', email_address: USERS[0].email } },
+    ]
+    return [[...directory, custom], requests, []]
   },
 
   // analytics/artifacts with group_by[]=product: product × MIME type × shared.

@@ -66,6 +66,12 @@ ok('equal ratings keep the upstream order', out.sections[1].controls.map((c) => 
     null,
   ] })
   ok('an unknown rating is kept on the control and counted as not rated', odd.sections[0].controls[0].rating === 'something_new' && odd.counts.descriptive === 1)
+  const unread = summarizePosture({ controls: [
+    control('a', 's', 'descriptive', { status: 'not_evaluated' }),
+    control('b', 's', 'descriptive', { status: 'descriptive' }),
+    control('c', 's', 'passed', { status: 'exceeds_baseline' }),
+  ] })
+  ok('controls that could not be read are counted apart from informational ones', unread.counts.not_evaluated === 1 && unread.counts.descriptive === 2)
   ok('a missing display name falls back to the id', odd.sections[0].controls[0].name === 'future_control')
   ok('a control without a section lands in "other"', odd.sections.some((s) => s.section === 'other' && s.controls[0].id === 'no_section'))
   ok('a null control is skipped', odd.total === 2)

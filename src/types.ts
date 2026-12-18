@@ -95,6 +95,14 @@ export type UserRecord = {
   design_metrics: DesignMetrics
   chat_cowork_unified_metrics?: ChatCoworkUnifiedMetrics | null
   web_search_count: number
+  // 2026-12: requests that ran under a project, chat or session tag (null when
+  // tags are not available to the org, or the window is over 31 days), and
+  // completed connector file transfers (counted from 2026-12-14; tool-call
+  // content does not count, which leaves out Google Drive, Gmail and
+  // Microsoft 365).
+  claude_apps_tagged_request_count?: number | null
+  connector_file_download_count?: number | null
+  connector_file_upload_count?: number | null
   // Claude Tag (Claude in Slack, 2026-11): activity by a user who linked a
   // Claude account. OMITTED on deployments without Claude Tag reporting;
   // counters are null when the data could not be read. Slack users who have
@@ -219,6 +227,33 @@ export type ChatProject = {
   distinct_user_count: number
   distinct_conversation_count: number
   message_count: number
+  // Decimal strings in cents; null while spend reporting is off for the org,
+  // absent on rows archived before the fields existed.
+  estimated_overage_spend?: string | null
+  attributed_list_price?: string | null
+  currency?: string | null
   created_at: string
   created_by: Actor
+}
+
+// GET /v1/organizations/analytics/projects — a project in the new projects
+// experience (id `chan_…`), one row per project and product. Classic projects
+// (`claude_proj_…`) stay on ChatProject; an upgraded project appears on both
+// endpoints under two ids that no field links.
+export type SessionProject = {
+  project_id: string
+  // null for a private, deleted or unnamed project
+  project_name: string | null
+  // null for a deleted project
+  project_status: 'active' | 'archived' | null
+  product: 'claude_code' | 'chat_cowork_unified' | string | null
+  distinct_user_count: number | null
+  // null in date-range rollup mode
+  distinct_session_count: number | null
+  message_count: number | null
+  estimated_overage_spend: string | null
+  attributed_list_price: string | null
+  currency: string | null
+  created_at: string | null
+  created_by: { type?: string; user_id?: string; email_address?: string | null } | null
 }

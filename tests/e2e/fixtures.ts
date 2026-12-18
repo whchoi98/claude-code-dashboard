@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { generateMock } from '../../server/mock.js'
-import { summarizeOrgDirectory, toPluginCatalog } from '../../server/directory.js'
+import { summarizeOrgDirectory, toPluginCatalog, toConnectorCatalog } from '../../server/directory.js'
+import { aggregateProjectCost } from '../../server/cost-api.js'
 import { summarizePosture } from '../../server/posture.js'
 
 export const today = new Date().toISOString().slice(0, 10)
@@ -63,6 +64,10 @@ export function apiFixture(url: URL): unknown {
     orgs: generateMock.securityPosture().orgs.map(({ org, ok, body }) => ({ uuid: org.uuid, name: org.name, available: ok, ...summarizePosture(body, { maskText: null }) })),
   }
   if (path === '/api/plugins/catalog') return { source: 'live', ...toPluginCatalog(...generateMock.pluginCatalog()) }
+  if (path === '/api/connectors/catalog') return { source: 'live', available: true, ...toConnectorCatalog(...generateMock.connectorCatalog()) }
+  if (path === '/api/analytics/session-projects') return {
+    source: 'live', range: period, data: generateMock.sessionProjects(period.starting_date, period.ending_date).data,
+  }
   if (path === '/api/compliance/activities') return {
     source: 'live', has_more: false, stop_reason: 'has_more=false', partial: false, total_fetched: 4, in_window: 4,
     // Real activity-enum types and actor shapes (Compliance API reference).
@@ -106,6 +111,15 @@ export function apiFixture(url: URL): unknown {
   if (path === '/api/cost/groups') return {
     source: 'live', period, groups: [{ group_id: 'grp-engineering', label: 'Engineering', spend_usd: 1234.5678, requests: 10 }],
     ungrouped: { spend_usd: 25.12, requests: 10 },
+  }
+  // Upstream cost rows (cents) shaped by the server's own pure helper.
+  if (path === '/api/cost/projects') return {
+    source: 'live', available: true, period, data_refreshed_at: `${today}T12:00:00Z`,
+    ...aggregateProjectCost([
+      { group: { claude_project_id: null }, cost: { amount: '100000.000000', list_amount: '110000.000000', requests: 16 } },
+      { group: { claude_project_id: 'claude_proj_e2e0001' }, cost: { amount: '20000.000000', list_amount: '22000.000000', requests: 3 } },
+      { group: { claude_project_id: 'chan_e2e0002' }, cost: { amount: '5968.780000', list_amount: '6500.000000', requests: 1 } },
+    ], { claude_proj_e2e0001: { name: 'Billing service refactor', status: null }, chan_e2e0002: { name: null, status: 'active' } }),
   }
   if (path === '/api/cost/uploads') return { source: 's3', files: [] }
   if (path === '/api/cost/spend-limits') return { source: 'live', period: 'monthly', fetched_at: `${today}T12:00:00Z`, members }

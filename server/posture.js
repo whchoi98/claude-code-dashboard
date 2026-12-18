@@ -1,7 +1,8 @@
 // Pure shaper for GET /api/compliance/security-posture.
 //
-// Upstream: GET /v1/compliance/organizations/{uuid}/security_posture (beta,
-// 2026-11-05; scope read:compliance_org_data) — the current result of every
+// Upstream: GET /v1/compliance/organizations/{uuid}/security_posture (since
+// 2026-11-05, out of beta for Claude Enterprise 2026-12-09; scope
+// read:compliance_org_data) — the current result of every
 // control on the claude.ai "Security posture" page (Security Center). One
 // call reads one organization, takes NO query parameters and is not
 // paginated. Each control has a `rating` (passed | failed | not_attested |
@@ -38,7 +39,10 @@ const rank = (rating) => POSTURE_RATINGS.indexOf(bucket(rating))
 
 export function summarizePosture(body, { maskText = null } = {}) {
   const controls = (Array.isArray(body?.controls) ? body.controls : []).filter((c) => c && typeof c === 'object')
-  const counts = { ...emptyCounts(), accepted_risk: 0 }
+  // not_evaluated: the setting behind a control could not be read. Its rating
+  // is `descriptive`, so without its own count it hides among the controls
+  // that are informational by design.
+  const counts = { ...emptyCounts(), accepted_risk: 0, not_evaluated: 0 }
   const sections = new Map()   // section id → { section, counts, controls } in upstream order
   for (const c of controls) {
     const rating = c.rating ?? 'descriptive'
@@ -47,6 +51,7 @@ export function summarizePosture(body, { maskText = null } = {}) {
     const acceptedRisk = rating === 'passed' && /accepted_risk/.test(String(c.status || ''))
     counts[bucket(rating)] += 1
     if (acceptedRisk) counts.accepted_risk += 1
+    if (c.status === 'not_evaluated') counts.not_evaluated += 1
     const id = c.section || 'other'
     const sec = sections.get(id) ?? { section: id, counts: emptyCounts(), controls: [] }
     sec.counts[bucket(rating)] += 1

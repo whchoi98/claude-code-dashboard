@@ -332,7 +332,8 @@ export const handler = async (event = {}, context = {}) => {
 // compliancePages (per-DAY page cap, default 50 = 100k events/day), and
 // allowRedactedOverwrite (see COMPLIANCE_REDACTION_GUARD_BEFORE).
 // Only a COMPLETE day is written: a page/time cap, an empty page that still
-// claims has_more, or a zero-event result never overwrites a partition
+// claims has_more without moving the cursor, or a zero-event result never
+// overwrites a partition
 // (same-key PutObject would silently shrink the archive).
 // Failures here must NOT sink the analytics snapshot — errors are reported
 // in results.compliance_error + console.error (the CloudWatch signal)
@@ -358,7 +359,8 @@ const nextUtcDay = (day) => dateMinusDays(new Date(`${day}T00:00:00Z`), -1)
 // Returns { events, complete, stop, pages }. Complete = an EMPTY page that
 // doesn't claim has_more:true, or a SHORT page (fewer events than requested)
 // with an explicit has_more:false. Anything else is confirmed with one more
-// request: a full page whose flag says false (a flag glitch), and a page
+// request: an empty page that claims has_more:true AND hands out a new
+// cursor, a full page whose flag says false (a flag glitch), and a page
 // whose flag is missing (an envelope once dropped has_more, and a silently
 // lowered server-side limit would make a truncated page look short).
 // Trusting either could overwrite a complete partition with its first page.
@@ -384,7 +386,18 @@ export async function collectComplianceDay(day, fetchPage, { pagesCap = 50, page
     }
     const empty = body.data.length === 0
     if (empty && body.has_more !== true) return { events, complete: true, stop: 'end_of_window', pages: i + 1 }
-    if (empty) return { events, complete: false, stop: 'empty_page', pages: i + 1 }
+    if (empty) {
+      // A page can hold fewer than `limit` activities — none at all included —
+      // and still have more behind it (release notes 2026-12-08: keep paging
+      // until has_more is false). Follow the cursor when it MOVED. An empty
+      // page that repeats the cursor, or carries none, cannot be paged past:
+      // the day stays unwritten.
+      const next = typeof body.last_id === 'string' && body.last_id ? body.last_id : null
+      if (!next || next === afterId) return { events, complete: false, stop: 'empty_page', pages: i + 1 }
+      afterId = next
+      if (pauseMs) await sleep(pauseMs)
+      continue
+    }
     if (body.has_more === false && body.data.length < pageSize) return { events, complete: true, stop: 'end_of_window', pages: i + 1 }
     afterId = (typeof body.last_id === 'string' && body.last_id) || body.data[body.data.length - 1]?.id
     if (pauseMs) await sleep(pauseMs)

@@ -93,7 +93,9 @@ Per-user engagement + Claude Code productivity for a single day. Response is `{ 
 | `cowork_metrics.distinct_skills_used_count` | number | |
 | `cowork_metrics.connectors_used_count` | number | |
 | `cowork_metrics.distinct_connectors_used_count` | number | |
-| `web_search_count` | number | per-user web-search invocations |
+| `web_search_count` | number | per-user web-search invocations. Undercount fixed for data from 2026-11-17 (every search tool in chats); earlier days were not recounted |
+| `claude_apps_tagged_request_count` | number | chats and sessions that carried a tag (2026-12). Typed only — 0 for every user in both orgs on 2026-12-18 |
+| `connector_file_download_count` / `connector_file_upload_count` | number | files moved through connectors, from 2026-12-14. Typed only — 0 in both orgs on 2026-12-18 |
 | `claude_tag_metrics.active_day_count` | number \| null | Claude Tag (Claude in Slack), users who linked a Claude account only: 1 on an active day. Block omitted on deployments without Claude Tag reporting; null = could not be read. Archived as `claude_tag_active_days` |
 | `claude_tag_metrics.active_message_count` | number \| null | Slack messages that made the user active (@-mentions, DMs, answered thread posts). Archived as `claude_tag_active_messages` |
 
@@ -141,8 +143,11 @@ Org-wide daily roll-up over the requested range. Returns `{ data: Summary[] }` (
 
 | Field | Type | Notes |
 |---|---|---|
-| `connector_name` | string | |
-| `distinct_user_count` | number | |
+| `connector_name` | string | one connector appears under several names: its directory name (`notion`), the name Claude Code gives a claude.ai connector (`claude-ai-notion`), a UUID for some custom connectors, or `plugin-<plugin>-<server>` for a server a plugin brought (observed 2026-12-18). The connector catalog card folds the first three (`connectorUsageIndex`) |
+| `connector_display_name` | string \| null | readable name; set on UUID-named rows, null on the others (observed) |
+| `distinct_user_count` | number | includes Cowork cloud sessions from 2026-12-14 |
+| `read_call_count` / `write_call_count` / `unclassified_call_count` | number \| null | from 2026-12-14 cloud-session calls count as unclassified, so read / write can fall |
+| `individual_auth_distinct_user_count` / `managed_auth_distinct_user_count` | number \| null | undercount fixed 2026-11-19 |
 | `chat_metrics.distinct_conversation_connector_used_count` | number | |
 | `claude_code_metrics.distinct_session_connector_used_count` | number | |
 | `office_metrics.{excel,powerpoint,word?}.distinct_session_connector_used_count` | number | |
@@ -162,6 +167,26 @@ Org-wide daily roll-up over the requested range. Returns `{ data: Summary[] }` (
 | `created_at` | string | ISO 8601 |
 | `created_by.id` | string | Actor — Anthropic user UUID |
 | `created_by.email_address` | string | mask before display |
+| `estimated_overage_spend` / `attributed_list_price` | string \| null | decimal strings in CENTS (`currency`), shown on Adoption when reported |
+
+Ids start with `claude_proj_`. Activity includes messages sent after a chat moved into a Cowork cloud session for data from 2026-11-20. A rollup mode (`starting_date` + exclusive `ending_date`, optional — defaults to today) returns one row per project for the range.
+
+### `GET /v1/organizations/analytics/projects` (new projects experience, beta, 2026-11-30)
+
+Projects in the new projects experience; ids start with `chan_`. Per day (`date=`) or as a rollup (`starting_date` + optional exclusive `ending_date`, ≤ 366 days). The dashboard reads the rollup for the selected range (`/api/analytics/session-projects`) and uses both project endpoints to name the rows of Cost by Project.
+
+| Field | Type | Notes |
+|---|---|---|
+| `project_id` | string | `chan_…` |
+| `project_name` | string \| null | null when private, deleted or unnamed |
+| `project_status` | string \| null | `active` \| `archived`; null = deleted |
+| `product` | string | `claude_code` \| `chat_cowork_unified` |
+| `distinct_user_count` / `message_count` | number | |
+| `distinct_session_count` | number \| null | null in a rollup |
+| `estimated_overage_spend` / `attributed_list_price` | string \| null | decimal strings in cents |
+| `created_at`, `created_by.{type,email_address,user_id}` | | mask the email before display |
+
+Verified live 2026-12-18: primary org 2 rows over 85 days, org2 none.
 
 ---
 
@@ -252,6 +277,7 @@ Per-user USD spend for the requested period. Paginated via `?page=` token (same 
 | Per user | `group_by[]=actor&actor_types[]=user_actor` — `group.actor` = `{ type, user_id, email_address, name, deleted }` (no `email`) |
 | Values that differ | product `claude_tag` (legacy: `claude-tag`); cost type adds `session_usage` |
 | Span / freshness | 31 days per request, 365-day lookback, `data_refreshed_at` watermark (~4 h), values revised until about 7 days after month end — all as on the legacy reports |
+| By project (2026-12-10) | `group_by[]=claude_project_id` — one row per claude.ai project plus a null-id row for spend outside projects; the rows add up to the ungrouped total. Alone: ≤ 31 days per request. With another dimension: ≤ 3 days. Cannot be combined with an `rbac_group_id` group-by or filter. `tags.claude_project[<key>]` groups by a project tag and answers 400 while the organization has no tag keys (both orgs, 2026-12-18). Drives `/api/cost/projects`; verified live 2026-12-18 on both orgs (project rows + the null row equal the total to the cent) |
 | Verified live 2026-11-13 | totals equal the legacy reports to 6 decimals; per-user rows identical; `ending_at` = tomorrow accepted; the response `group` also carries `claude_project_id`, `slack_conversation_type`, `teams_channel_id` |
 
 ## 3. Compliance API
@@ -262,9 +288,9 @@ Canonical references: [Compliance API overview](https://platform.claude.com/docs
 
 Response: `{ data: ActivityEvent[], has_more: boolean }`. Pagination is **`after_id`-cursor**, NOT `next_page` (ADR-0004) — derive the cursor from `data[data.length - 1].id` on each page.
 
-### `GET /v1/compliance/organizations/{org_uuid}/security_posture` (beta, 2026-11-05)
+### `GET /v1/compliance/organizations/{org_uuid}/security_posture` (2026-11-05; out of beta for Claude Enterprise 2026-12-09)
 
-Current result of every control on the claude.ai Security posture page. Scope `read:compliance_org_data`. One organization per call, **no query parameters** (any → 400), not paginated. 404 on other plans, while the page is switched off, and for some eligible organizations. Verified live 2026-11-13 (primary org: 63 controls in 10 sections).
+Current result of every control on the claude.ai Security posture page. Scope `read:compliance_org_data`. One organization per call, **no query parameters** (any → 400), not paginated. 404 on other plans, while the page is switched off, and for some eligible organizations. Verified live 2026-11-13 (primary org: 63 controls in 10 sections) and 2026-12-18 (78 controls: 8 failed, 9 not attested, 3 passed, 58 descriptive).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -272,7 +298,7 @@ Current result of every control on the claude.ai Security posture page. Scope `r
 | `comments_status` | string | e.g. `not_enabled` |
 | `controls[].id` / `display_name` / `section` / `setting_name` | string | `section` ∈ `identity_access`, `data_privacy`, `capabilities`, `connectors_integrations`, `chats_desktop_mdm`, `cowork_admin_console`, `cowork_desktop_mdm`, `claude_code_admin_console`, `claude_code_managed_settings`, `healthy_adoption` (as observed) |
 | `controls[].rating` | string | `passed` \| `failed` \| `not_attested` \| `descriptive` |
-| `controls[].status` | string | finer than `rating`: also `failed_check_accepted_risk` (rated `passed`), `not_applicable` (rated `descriptive`) |
+| `controls[].status` | string | finer than `rating`: also `failed_check_accepted_risk` (rated `passed`), `not_applicable` (rated `descriptive`), `matches_profile`, `exceeds_baseline`, `review`, and `not_evaluated` — the setting could not be read; rated `descriptive`, so the dashboard counts these separately (`counts.not_evaluated`) and says so on the card |
 | `controls[].current_value` / `desired_state` | string \| null | display strings; `desired_state` null on information-only controls |
 | `controls[].attestation` | object \| null | `{ state, attested_at, comment, attested_by }` — the dashboard forwards `state` and `attested_at` only |
 
@@ -298,6 +324,12 @@ Event-specific extra fields land at the **top level** of the event object (sibli
 Categorized as the dashboard does internally (`src/pages/Compliance.tsx:RISK_TYPES`/`LOGIN_TYPES`). Anything not in either set is treated as `info`.
 
 #### Risk events
+> **2026-12 (checked 2026-12-18):** the activity enum has about 1,100 values. Every name in `src/lib/auditTypes.ts` still exists. Added to the risk set: `org_domain_sso_enforcement_updated`, `step_up_authentication_failed`, `org_user_trusted_devices_revoked`, `refresh_token_reused`, `account_deleted`, `mcp_server_created` / `mcp_server_deleted`, `admin_connector_request_resolved`, `org_connector_domain_guard_updated`, the plugin and skill security-scan override updates, the `parent_organization_*` Centralized Management events, `org_external_key_*` and `org_purview_sensitivity_label_updated`.
+>
+> **Account-owned activities (2026-11-13):** email-link and social sign-ins, sign-outs, account deletion, trusted-device, step-up, consent and user-settings events are recorded only for members whose email is on a domain the parent organization verified, and carry `organization_id: null` (339 of 800 sampled events on 2026-12-18). With Centralized Management (GA 2026-12-08) sign-ins, sign-outs and security-setting changes are copied once per linked organization.
+>
+> **Sensitivity labels (2026-12-09):** file events can carry `purview_sensitivity_labels` = `{ type: 'found', labels: [{ label_id, entra_tenant_id }] }` (GUIDs, no label names). The event detail panel shows the count.
+>
 
 | `type` | Extra top-level fields the dashboard reads |
 |---|---|
@@ -333,6 +365,8 @@ Categorized as the dashboard does internally (`src/pages/Compliance.tsx:RISK_TYP
 | `claude_user_role_updated` | `user_email`, `previous_role`, `current_role` |
 | `compliance_api_accessed` | `request_method`, `status_code` |
 | `social_login_succeeded` | `provider` |
+| `admin_request_created` | `request_type` |
+| `admin_connector_request_resolved` | `decision`, `resolved_count` |
 | `claude_file_*` / `claude_project_file_*` | `claude_file_id` (`filename` is empty since 2026-09-24) |
 | `claude_file_exported` | `claude_file_id`, `export_destination` |
 | `claude_artifact_*` | `claude_artifact_version_id`, `artifact_type` (`title` is empty since 2026-09-24) |
@@ -342,6 +376,34 @@ Categorized as the dashboard does internally (`src/pages/Compliance.tsx:RISK_TYP
 > **2026-09-24:** the feed stopped returning file, project-document and artifact names, retroactively. A name lookup needs the content endpoints under `read:compliance_user_data`. Names archived before that date stay in `compliance_daily`, readable by administrators only — other sessions query `compliance_daily_redacted` (ADR-0022). `claude_*_viewed` records a Claude app loading content (not deduplicated), not a person viewing it.
 >
 > **Actors:** 11 `actor.type` values — `user_actor`, `api_actor`, `admin_api_key_actor`, `service_account_actor`, `scim_directory_sync_actor`, `system_actor`, `anthropic_actor`, `unauthenticated_user_actor`, `federated_identity_actor`, `federated_actor`, `attested_device_actor`. Each has its own identifying fields (see `actorKey()` in `src/lib/auditTypes.ts`).
+
+### Admin API reads with the Compliance key — plugin and connector catalogs
+
+The Compliance key's `read:compliance_org_data` scope covers every GET of two Admin API families (the Analytics key fallback carries it). Both count against the Admin API rate limits, page with `limit` ≤ 100 + `next_page`, and are cached 1 h per org.
+
+**Plugins API** — `GET /v1/organizations/plugins`, `/plugin_marketplaces`. Out of beta since 2026-12-14: no `anthropic-beta` header, and without it `content_scan.reason` is spelled with underscores.
+
+| Field | Notes |
+|---|---|
+| `content_scan` | `{ status: processing \| completed \| errored, assessment: pass \| warn \| fail \| unknown \| null, reason }` or null when never scanned. `/api/plugins/catalog` folds it into one word (`scan`) and keeps `scan_reason` (14 documented reasons, e.g. `unanalyzable_binary`) |
+| `reach` | `contained` \| `privileged` \| `remote` \| null — what the plugin can touch |
+| Review rule | Anthropic's nightly check flags a plugin when reach is `remote`, the assessment is `warn` / `fail` / `unknown`, or the scan `errored`; the catalog card counts the same set |
+
+Verified live 2026-12-18: primary org 48 plugins (31 pass, 1 warn `unanalyzable_binary`, 16 never scanned; reach 36 contained / 10 privileged / 2 remote), org2 7 (none scanned).
+
+**Connectors API** — `GET /v1/organizations/connectors`, `/connector_requests`, `/connector_request_blocks`. Beta header `anthropic-beta: ce-connectors-2026-09-16`; readable with the Compliance key since 2026-12-09; not available to HIPAA organizations.
+
+| Field | Notes |
+|---|---|
+| `id` / `name` / `url` / `type` | `id` = `mcpsrv_…`; `name` can differ from the directory name (3 of 45 on 2026-12-18) |
+| `directory_connector` | `{ type, id (mcpd_…), name, description, url, directory_url }`; null on a custom connector |
+| `installation_source` | `directory` \| `custom` |
+| `enabled` / `managed_auth` | booleans |
+| `tool_policies[]` | `{ tool_name, max_permission: allow \| ask \| blocked }` — the MOST a member may allow per tool; a `*` entry is the connector-wide default (none present in either org on 2026-12-18). The dashboard forwards counts, never tool names |
+| `created_by` / `updated_by` | `{ type, user_id, name, email_address }` or null — reduced to a kind before leaving the server |
+| requests | `{ directory_connector, status: pending \| approved \| denied, blocked, connector_id, created_at, latest_requested_at, resolved_at, resolved_by }` |
+
+Verified live 2026-12-18: primary org 46 connectors (45 directory, 1 custom; 3 with limited tools), org2 25; no requests or blocks in either.
 
 ---
 
@@ -353,7 +415,7 @@ Categorized as the dashboard does internally (`src/pages/Compliance.tsx:RISK_TYP
 | Analytics — `summaries` | — (not paginated) | — | `ending_date` is **exclusive**; see `summariesUpstreamParams()` |
 | Analytics — `cost_report`, `usage_report` | same | same | same |
 | Admin — `usage_report/*`, `cost_report` | same | same | same |
-| **Compliance — `activities`** | **`?after_id=<last_id>`** | **`body.last_id`** (opaque; fallback `data[-1].id`); also `first_id` for `before_id` | `has_more=false`. Filters: `created_at.{gte,gt,lte,lt}` (RFC 3339), `activity_types[]` / `exclude_activity_types[]`, `actor_ids[]`; `limit` ≤ 5000. Keep params fixed within a walk. |
+| **Compliance — `activities`** | **`?after_id=<last_id>`** | **`body.last_id`** (opaque; fallback `data[-1].id`); also `first_id` for `before_id` | `has_more=false` — a page can hold fewer events than `limit`, including none, so an EMPTY page with `has_more: true` and a new `last_id` is followed (stated 2026-12-08; `emptyPageCursor`, and the same rule in the collector). Filters: `created_at.{gte,gt,lte,lt}` (RFC 3339), `activity_types[]` / `exclude_activity_types[]`, `actor_ids[]`; `limit` ≤ 5000. Keep params fixed within a walk. |
 
 The Compliance cursor is the most common drift point. The proxy at `server/index.js` enforces the right shape; never paginate Compliance from the client side without re-checking.
 

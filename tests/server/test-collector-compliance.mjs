@@ -60,6 +60,36 @@ function scripted(bodies) {
   const r = await collectComplianceDay(DAY, fetchPage, { pagesCap: 2 })
   ok('page cap reached → incomplete', r.complete === false && r.stop === 'pages')
 }
+
+// ── an empty page with more behind it (release notes 2026-12-08) ─────────
+{
+  const { calls, fetchPage } = scripted([
+    { data: [ev('m1')], has_more: true, last_id: 'p1' },
+    { data: [], has_more: true, last_id: 'p2' },
+    { data: [ev('m2')], has_more: false, last_id: 'p3' },
+  ])
+  const r = await collectComplianceDay(DAY, fetchPage, { pageSize: 5 })
+  ok('empty page + has_more:true + a NEW cursor → keeps paging', calls.length === 3 && calls[2].after_id === 'p2')
+  ok('events on both sides of the empty page are collected, day complete',
+    r.complete === true && r.events.map((e) => e.id).join(',') === 'm1,m2')
+}
+{
+  const { calls, fetchPage } = scripted([
+    { data: [ev('n1')], has_more: true, last_id: 'q1' },
+    { data: [], has_more: true, last_id: 'q1' },
+  ])
+  const r = await collectComplianceDay(DAY, fetchPage, { pageSize: 5 })
+  ok('empty page that repeats the cursor is not followed (no loop)', calls.length === 2 && r.complete === false && r.stop === 'empty_page')
+}
+{
+  const { fetchPage } = scripted([
+    { data: [], has_more: true, last_id: 'r1' },
+    { data: [], has_more: true, last_id: 'r2' },
+    { data: [], has_more: true, last_id: 'r3' },
+  ])
+  const r = await collectComplianceDay(DAY, fetchPage, { pagesCap: 3 })
+  ok('a run of empty pages still stops at the page cap, incomplete', r.complete === false && r.stop === 'pages')
+}
 {
   const { calls, fetchPage } = scripted([{ data: [ev('d1')], has_more: false }])
   const r = await collectComplianceDay(DAY, fetchPage, { timeLeft: () => 30_000 })

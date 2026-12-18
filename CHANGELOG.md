@@ -13,6 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Adoption: a "Connector catalog" card lists the connectors the organization added: whether each is on, whether sign-in is managed, how many tools the owner limited, and how many people used it in the selected range. Requests members made for other connectors are listed below it. The data comes from the Admin API's Connectors API (beta), which the Compliance key can read since 2026-12-09. Who added a connector or decided a request is shown as a kind (member, API key, Anthropic), never a name.
+- Adoption: a "Projects (new experience)" card shows projects from the new projects experience (`/v1/organizations/analytics/projects`, since 2026-11-30): product, status, users, messages, estimated overage spend and list price over the selected range.
+- Adoption: the classic projects table shows estimated overage spend and list price when the API reports them.
+- Adoption: the plugin catalog has a Reach column (contained, privileged, remote) and shows the security scan result with its reason. A note counts the plugins that need review: those that reach outside the member's machine, or whose scan warned, failed, was inconclusive or ended in an error.
+- Cost: a "Cost by Project" card splits spend in the selected range by claude.ai project, with the share of total spend and the amount outside any project. It appears in live mode when at least one project had spend. Anthropic cannot combine the project breakdown with an RBAC group, so the card is always organization-wide.
+- Chat, Cowork and Adoption: a note appears when the selected range crosses a date on which Anthropic changed how a figure is counted (web searches 2026-11-17, managed-auth connector users 2026-11-19, Chat and Cowork unified sessions and unnamed third-party skills and plugins 2026-11-20, classic project activity 2026-11-20, connector use in Cowork cloud sessions 2026-12-14). Earlier days were not recounted.
+- Audit: more events count as risk: SSO enforcement per domain, failed step-up authentication, revoked trusted devices, reused refresh tokens, account deletion, MCP server creation and deletion, connector request decisions, the connector domain guard, security scan overrides for plugins and skills, Centralized Management enrollment and linked-organization changes, external key changes and sensitivity-label settings.
+- Audit: event details summarize admin requests and connector request decisions, and say how many Microsoft sensitivity labels a file event carries. A footnote under the KPIs explains that since 2026-11-13 email-link and social sign-ins are recorded only for members on a verified domain.
+- Audit: the Security posture card says how many controls could not be read (`not_evaluated`).
+- API: `GET /api/connectors/catalog`, `GET /api/analytics/session-projects` and `GET /api/cost/projects`.
+
+### Changed
+
+- The Plugins API is called without its beta header: it left beta on 2026-12-14.
+- Security posture is no longer described as beta: it became generally available for Claude Enterprise on 2026-12-09.
+
+### Fixed
+
+- Cost and User Search: a model keeps one color in every chart. The color table only knew 4.x models, so every 5.x model took a color from its position in each chart and the same model looked different in the pie, the stacks and the per-user chart. Colors now follow the model: one hue per family (fable, opus, sonnet, haiku), one shade per version.
+- Audit feed and the daily compliance archive keep paging when a page comes back empty while the API says more remain. Anthropic states since 2026-12-08 that a page can hold fewer events than the limit; both walks had stopped at an empty page.
+
 ## [2.8.0] - 2026-11-14
 
 ### Added
@@ -956,6 +979,29 @@ the three architectural decisions captured in this release.
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)을 따릅니다.
 
 ## [Unreleased]
+
+### 추가
+
+- 도입: "커넥터 카탈로그" 카드를 추가했습니다. 조직이 추가한 커넥터마다 사용 여부, 관리형 로그인 여부, 소유자가 제한한 도구 수, 선택한 기간의 사용자 수를 보여 주고, 멤버가 요청한 다른 커넥터를 아래에 나열합니다. 데이터는 Admin API의 Connectors API(베타)에서 가져오며, 2026-12-09부터 Compliance 키로 읽을 수 있습니다. 커넥터를 추가했거나 요청을 처리한 사람은 이름 없이 종류(멤버, API 키, Anthropic)로만 표시합니다.
+- 도입: "프로젝트 (새 환경)" 카드를 추가했습니다. 새 프로젝트 환경의 프로젝트(`/v1/organizations/analytics/projects`, 2026-11-30 제공)를 제품, 상태, 사용자 수, 메시지 수, 예상 초과 지출, 정가 기준으로 보여 줍니다.
+- 도입: 기존 프로젝트 표에 API가 값을 제공하는 경우 예상 초과 지출과 정가 열을 표시합니다.
+- 도입: 플러그인 카탈로그에 도달 범위 열(내부 한정, 권한 사용, 외부 연결)을 추가하고 보안 검사 결과를 사유와 함께 표시합니다. 멤버 기기 밖으로 연결되거나 검사에서 경고, 실패, 판정 불가, 오류가 나온 플러그인의 수를 검토 필요 안내로 알려 줍니다.
+- 비용: "프로젝트별 비용" 카드를 추가했습니다. 선택한 기간의 지출을 claude.ai 프로젝트별로 나누고, 전체 지출 대비 비중과 프로젝트 밖 지출을 함께 보여 줍니다. 실시간 모드에서 지출이 있는 프로젝트가 하나 이상일 때 표시됩니다. Anthropic API가 프로젝트 기준과 RBAC 그룹을 함께 지원하지 않아 항상 조직 전체 기준입니다.
+- 채팅, Cowork, 도입: 선택한 기간이 Anthropic의 집계 방식 변경일을 포함하면 안내를 표시합니다(웹 검색 2026-11-17, 커넥터 관리형 인증 사용자 2026-11-19, Chat·Cowork 통합 세션과 이름 없는 서드파티 스킬과 플러그인 2026-11-20, 기존 프로젝트 활동 2026-11-20, Cowork 클라우드 세션의 커넥터 사용 2026-12-14). 이전 날짜는 다시 집계되지 않았습니다.
+- 감사: 위험 이벤트로 분류하는 항목을 늘렸습니다. 도메인별 SSO 강제, 추가 인증 실패, 신뢰 기기 해제, refresh token 재사용, 계정 삭제, MCP 서버 생성과 삭제, 커넥터 요청 처리, 커넥터 도메인 가드, 플러그인과 스킬의 보안 검사 예외, Centralized Management 등록과 연결 조직 변경, 외부 키 변경, 민감도 레이블 설정이 포함됩니다.
+- 감사: 이벤트 상세에 관리자 요청과 커넥터 요청 처리 내용을 요약하고, 파일 이벤트에 붙은 Microsoft 민감도 레이블 수를 표시합니다. KPI 아래에 2026-11-13부터 이메일 링크 로그인과 소셜 로그인이 인증된 도메인의 멤버에 한해 기록된다는 설명을 추가했습니다.
+- 감사: 보안 태세 카드에 설정을 읽지 못한 통제 항목(`not_evaluated`) 수를 표시합니다.
+- API: `GET /api/connectors/catalog`, `GET /api/analytics/session-projects`, `GET /api/cost/projects`를 추가했습니다.
+
+### 변경
+
+- Plugins API를 베타 헤더 없이 호출합니다. 2026-12-14에 베타가 끝났습니다.
+- 보안 태세를 더 이상 베타로 표기하지 않습니다. 2026-12-09에 Claude Enterprise에 정식 제공되었습니다.
+
+### 수정
+
+- 비용, 사용자 검색: 한 모델이 모든 차트에서 같은 색으로 표시됩니다. 색상표가 4.x 모델만 알고 있어 5.x 모델은 차트 안의 순서에 따라 색이 정해졌고, 같은 모델이 파이, 누적 막대, 사용자별 차트에서 서로 다른 색이었습니다. 이제 색은 모델을 따릅니다. 계열(fable, opus, sonnet, haiku)마다 색상 하나, 버전마다 음영 하나를 씁니다.
+- 감사 피드와 일별 컴플라이언스 아카이브가 빈 페이지를 받아도 API가 남은 이벤트가 있다고 답하면 계속 조회합니다. Anthropic은 2026-12-08부터 한 페이지의 이벤트가 limit보다 적을 수 있다고 안내하는데, 두 조회 모두 빈 페이지에서 멈추고 있었습니다.
 
 ## [2.8.0] - 2026-11-14
 
