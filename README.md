@@ -1,7 +1,7 @@
 # claude-code-dashboard
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/license/mit/)
-[![Version](https://img.shields.io/badge/version-2.8.0-blue.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.9.0-blue.svg)](./CHANGELOG.md)
 [![한국어](https://img.shields.io/badge/README-한국어-informational)](./README.ko.md)
 
 Enterprise analytics dashboard for Claude Code — engagement, productivity, cost, and audit insights with an AI query layer.
@@ -112,6 +112,8 @@ Click any section below to jump directly to it. Every metric shown on these page
 | Bottom (`cost03.png`) | **Economic Productivity Score** section: Spend vs Output scatter · Top 10 score · Most Efficient ($/LOC) · Full efficiency matrix (per-user) |
 
 - **Data sources**: the Usage and Cost Analytics API (beta) — `/analytics/cost` + `/analytics/usage` for the headline, the same endpoints grouped by actor for per-user spend, per-model spend and tokens, grouped by `rbac_group_id` for Cost by Group (real group names via the Compliance groups endpoint) and by `claude_project_id` for Cost by Project — plus the Spend Limits API (monthly limit vs month-to-date). If the new API rejects a call, the server falls back to the legacy `cost_report` / `usage_report` / `user_cost_report` / `user_usage_report` endpoints; figures are the same on both ([ADR-0023](docs/decisions/0023-usage-cost-analytics-api.md)). The Spend Report CSV is a fallback for >31-day reconciliation and live-report outages. Productivity join: Analytics `/users/range`
+- **Cost by Project**: spend in the selected range split by claude.ai project, with each project's share of total spend and the amount outside any project. Shown in live mode when at least one project had spend. It is always organization-wide, because the API cannot combine projects with an RBAC group.
+- **Model colors**: a model keeps one color in every chart, with one hue per family (fable, opus, sonnet, haiku) and one shade per version.
 - **Cost-Efficiency Score (v3)**: `0.55·value + 0.25·acceptance + 0.12·delivery + 0.08·breadth` — per-surface within-cohort normalization (see CHANGELOG 1.3.0)
 - **Output score**: `LOC + 100·commits + 1000·PRs + 0.5·tool_accepted`
 
@@ -129,9 +131,9 @@ Click any section below to jump directly to it. Every metric shown on these page
 
 - **KPIs**: Total events · High-risk events · Login events · Unique actors
 - **Charts**: Event type top-12 bar · Top actors bar · Daily events + daily risk line
-- **Security posture**: the current result of every control on the Security posture page in claude.ai Organization settings — failed, not attested, passed and informational counts, with the failed and unattested controls listed first beside their current and recommended values. Who attested is never shown.
+- **Security posture**: the current result of every control on the Security posture page in claude.ai Organization settings — failed, not attested, passed and informational counts, plus how many controls could not be read, with the failed and unattested controls listed first beside their current and recommended values. Who attested is never shown.
 - **Feed**: Recent events with time/actor/event/detail/IP columns. Risk events are highlighted with a Claude-tone background. Filter by event type or actor via dropdown + search box.
-- **Classification** (the API's activity types): Risk (role, RBAC and API-key changes · SSO and IP-restriction settings · data exports · failed logins · Security posture attestation changes · inference-hook denials · Anthropic staff access) · Login (SSO, magic-link and social sign-ins, logout) · Activity (everything else). All 11 actor kinds are identified: users, API and admin keys, service accounts, SCIM, federated identities, Anthropic and more.
+- **Classification** (the API's activity types): Risk (role, RBAC and API-key changes · SSO and IP-restriction settings · data exports · failed logins and failed step-up authentication · revoked trusted devices · reused refresh tokens · account deletion · MCP server creation and deletion · connector request decisions · security scan overrides for plugins and skills · Centralized Management changes · sensitivity-label settings · Security posture attestation changes · inference-hook denials · Anthropic staff access) · Login (SSO, magic-link and social sign-ins, logout; since 2026-11-13 email-link and social sign-ins are recorded only for members on a verified domain) · Activity (everything else). All 11 actor kinds are identified: users, API and admin keys, service accounts, SCIM, federated identities, Anthropic and more.
 - **Names**: since 2026-09-24 the feed no longer carries file or artifact names. Names archived earlier are visible to the Cognito `unmasked` group only; other sessions query name-redacted views.
 - **Data source**: Compliance API `/v1/compliance/activities` (1000-event pages; past windows use a server-side `created_at` range) · the Security posture endpoint · Athena `compliance_daily` for history
 
@@ -172,7 +174,9 @@ The architecture mirrors the [kiro-dashboard](https://github.com/whchoi98/kiro-d
 - **Cost-efficiency score** — joins live per-user spend with window-aligned Analytics activity; CSV is a fallback. The User Productivity page separately reports an activity score. Live Cost aggregates follow the selected period; a CSV fallback retains its own export period and displays that difference.
 - **Bilingual UI** — runtime English / Korean toggle with localStorage persistence.
 - **Identity-aware privacy** — emails are masked by default. Verified members of the Cognito `unmasked` group can see full addresses; tables, exports and AI output follow the documented identity policy. Archived audit file and artifact names follow the same rule.
-- **Audit trail** — Compliance API feed with risk-event highlighting (role and key changes, SSO and IP settings, data exports, failed logins, Anthropic access), a Security posture card with the current result of each security control, and a daily S3 archive queryable in Athena.
+- **Audit trail** — Compliance API feed with risk-event highlighting (role and key changes, SSO and IP settings, data exports, failed logins, account deletion, connector and MCP server changes, Anthropic access), a Security posture card with the current result of each security control, and a daily S3 archive queryable in Athena.
+- **Plugin and connector catalogs** — the Adoption page lists what the organization installed. Plugins show their reach and security scan result; connectors show whether they are on, whether sign-in is managed, how many tools are limited and how many people used them, with the connectors members asked for. Who added or approved an item is shown as a kind, never a name.
+- **Counting-change notes** — when the selected range crosses a date on which Anthropic changed how a figure is counted, the Chat, Cowork and Adoption pages say which figure changed and when.
 - **IP allowlist readiness** — an organization's IP allowlist also covers the Compliance API. The server and the collector both leave through the VPC's NAT gateway addresses, a banner appears on every page when Anthropic refuses the server's address, and a [runbook](docs/runbooks/ip-allowlist.md) lists what to allow.
 
 ## Prerequisites

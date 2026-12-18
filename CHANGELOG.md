@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-18
+
 ### Added
 
 - Adoption: a "Connector catalog" card lists the connectors the organization added: whether each is on, whether sign-in is managed, how many tools the owner limited, and how many people used it in the selected range. Requests members made for other connectors are listed below it. The data comes from the Admin API's Connectors API (beta), which the Compliance key can read since 2026-12-09. Who added a connector or decided a request is shown as a kind (member, API key, Anthropic), never a name.
@@ -956,7 +958,8 @@ the three architectural decisions captured in this release.
 
 ## Reference links
 
-[Unreleased]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.7.1...v2.8.0
 [2.7.1]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.6.0...v2.7.0
@@ -979,6 +982,8 @@ the three architectural decisions captured in this release.
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)을 따릅니다.
 
 ## [Unreleased]
+
+## [2.9.0] - 2026-12-18
 
 ### 추가
 
@@ -1421,7 +1426,8 @@ prompts를 인사이트 중심으로 재작성, 사용자별 드릴다운 대시
 
 ## 참조 링크
 
-[Unreleased]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.7.1...v2.8.0
 [2.7.1]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/whchoi98/claude-code-dashboard/compare/v2.6.0...v2.7.0

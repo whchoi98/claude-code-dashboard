@@ -1,7 +1,7 @@
 # claude-code-dashboard
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/license/mit/)
-[![Version](https://img.shields.io/badge/version-2.8.0-blue.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.9.0-blue.svg)](./CHANGELOG.md)
 [![English](https://img.shields.io/badge/README-English-informational)](./README.md)
 
 Claude Code 엔터프라이즈 애널리틱스 대시보드 — 참여도·생산성·비용·감사 지표를 통합하고 AI 질의응답 레이어를 제공합니다.
@@ -112,6 +112,8 @@ Claude Code 엔터프라이즈 애널리틱스 대시보드 — 참여도·생�
 | 하단 (`cost03.png`) | **경제 생산성 점수** 섹션: 지출 vs 산출 산점도 · Top 10 점수 · 최고 효율 ($/LOC) · 전체 효율 매트릭스 (사용자별) |
 
 - **데이터 소스**: Usage and Cost Analytics API(베타) — 헤드라인은 `/analytics/cost`와 `/analytics/usage`, 사용자별 지출과 모델별 지출, 토큰은 같은 엔드포인트를 actor로 묶어서, 그룹별 비용은 `rbac_group_id`로, 프로젝트별 비용은 `claude_project_id`로 묶어서 읽습니다(그룹 이름은 Compliance groups 엔드포인트의 실명). 여기에 Spend Limits API(월 한도 대비 누적)를 더합니다. 새 API가 호출을 거부하면 서버가 기존 `cost_report`, `usage_report`, `user_cost_report`, `user_usage_report`로 돌아가며 수치는 같습니다([ADR-0023](docs/decisions/0023-usage-cost-analytics-api.md)). Spend Report CSV는 선택적 정산·라이브 장애 폴백이며, 라이브 비용은 최대 186일까지 청크로 조회합니다. 생산성 조인: Analytics `/users/range`
+- **프로젝트별 비용**: 선택한 기간의 지출을 claude.ai 프로젝트별로 나누고 전체 지출 대비 비중과 프로젝트 밖 지출을 함께 보여 줍니다. 실시간 모드에서 지출이 있는 프로젝트가 하나 이상일 때 표시됩니다. API가 프로젝트와 RBAC 그룹을 함께 지원하지 않아 항상 조직 전체 기준입니다.
+- **모델 색**: 한 모델은 모든 차트에서 같은 색입니다. 계열(fable, opus, sonnet, haiku)마다 색상 하나, 버전마다 음영 하나를 씁니다.
 - **비용 효율 점수 (v3)**: `0.55·value + 0.25·수락률 + 0.12·delivery + 0.08·breadth` — surface별 코호트 내 정규화 (CHANGELOG 1.3.0 참조)
 - **Output 점수**: `LOC + 100·commits + 1000·PRs + 0.5·tool_accepted`
 
@@ -129,9 +131,9 @@ Claude Code 엔터프라이즈 애널리틱스 대시보드 — 참여도·생�
 
 - **KPI**: 전체 이벤트 · 고위험 이벤트 · 로그인 이벤트 · 고유 행위자
 - **차트**: 이벤트 타입 Top 12 막대 · 상위 행위자 막대 · 일자별 전체/위험 이벤트 라인
-- **보안 태세**: claude.ai 조직 설정의 Security posture 페이지에 있는 통제 항목별 현재 결과를 실패, 미확인, 통과, 참고용 개수로 보여 주고, 실패하거나 확인되지 않은 항목을 현재 값, 권장 값과 함께 먼저 나열합니다. 누가 확인했는지는 표시하지 않습니다.
+- **보안 태세**: claude.ai 조직 설정의 Security posture 페이지에 있는 통제 항목별 현재 결과를 실패, 미확인, 통과, 참고용 개수와 설정을 읽지 못한 항목 수로 보여 주고, 실패하거나 확인되지 않은 항목을 현재 값, 권장 값과 함께 먼저 나열합니다. 누가 확인했는지는 표시하지 않습니다.
 - **피드**: 시간/행위자/이벤트/상세/IP 컬럼. 위험 이벤트는 Claude 톤 배경색으로 강조. 드롭다운 + 검색창으로 이벤트 타입/행위자 필터링.
-- **분류**(API 활동 타입 기준): 위험 (역할·RBAC·API 키 변경 · SSO·IP 제한 설정 · 데이터 export · 로그인 실패 · Security posture 확인 내용 변경 · inference hooks 거부 · Anthropic 직원 접근) · 로그인 (SSO·매직 링크·소셜 로그인, 로그아웃) · 활동 (그 밖의 이벤트). 행위자 11종을 구분합니다: 사용자, API·admin 키, 서비스 계정, SCIM, 페더레이션 ID, Anthropic 등.
+- **분류**(API 활동 타입 기준): 위험 (역할·RBAC·API 키 변경 · SSO·IP 제한 설정 · 데이터 export · 로그인 실패와 추가 인증 실패 · 신뢰 기기 해제 · refresh token 재사용 · 계정 삭제 · MCP 서버 생성과 삭제 · 커넥터 요청 처리 · 플러그인과 스킬의 보안 검사 예외 · Centralized Management 변경 · 민감도 레이블 설정 · Security posture 확인 내용 변경 · inference hooks 거부 · Anthropic 직원 접근) · 로그인 (SSO·매직 링크·소셜 로그인, 로그아웃. 2026-11-13부터 이메일 링크 로그인과 소셜 로그인은 인증된 도메인의 멤버에 한해 기록됩니다) · 활동 (그 밖의 이벤트). 행위자 11종을 구분합니다: 사용자, API·admin 키, 서비스 계정, SCIM, 페더레이션 ID, Anthropic 등.
 - **이름**: 2026-09-24부터 피드는 파일·아티팩트 이름을 제공하지 않습니다. 그 이전에 보관된 이름은 Cognito `unmasked` 그룹만 볼 수 있고, 다른 세션은 이름을 가린 뷰를 조회합니다.
 - **데이터 소스**: Compliance API `/v1/compliance/activities`(1000건 페이지, 과거 기간은 서버측 `created_at` 범위) · Security posture 엔드포인트 · 이력은 Athena `compliance_daily`
 
@@ -172,7 +174,9 @@ Claude Code 엔터프라이즈 애널리틱스 대시보드 — 참여도·생�
 - **비용 효율 점수** — 라이브 사용자별 지출과 기간을 맞춘 Analytics 활동을 결합하고 CSV는 폴백으로 사용합니다. 사용자별 생산성 페이지는 별도의 활동 점수를 제공합니다. 라이브 비용은 선택 기간을 따르며, CSV로 대체할 때는 파일의 자체 기간과 차이를 안내합니다.
 - **이중 언어 UI** — 영/한 실시간 토글 (localStorage 저장).
 - **로그인 사용자별 개인정보 표시** — 이메일은 기본적으로 마스킹합니다. Cognito `unmasked` 그룹으로 검증된 사용자는 전체 주소를 볼 수 있으며, 표·내보내기·AI 출력은 문서화된 정책을 따릅니다. 보관된 감사 파일·아티팩트 이름도 같은 규칙을 따릅니다.
-- **감사 추적** — Compliance API 이벤트 피드 + 위험 이벤트 하이라이트 (역할·키 변경, SSO·IP 설정, 데이터 export, 로그인 실패, Anthropic 접근 등) + 보안 통제 항목별 현재 결과를 보여 주는 보안 태세 카드 + Athena로 조회하는 일일 S3 아카이브.
+- **감사 추적** — Compliance API 이벤트 피드 + 위험 이벤트 하이라이트 (역할·키 변경, SSO·IP 설정, 데이터 export, 로그인 실패, 계정 삭제, 커넥터·MCP 서버 변경, Anthropic 접근 등) + 보안 통제 항목별 현재 결과를 보여 주는 보안 태세 카드 + Athena로 조회하는 일일 S3 아카이브.
+- **플러그인과 커넥터 카탈로그** — 도입 페이지에서 조직이 설치한 항목을 보여 줍니다. 플러그인은 도달 범위와 보안 검사 결과를, 커넥터는 사용 여부, 관리형 로그인 여부, 제한된 도구 수, 사용자 수와 멤버가 요청한 커넥터를 표시합니다. 추가하거나 승인한 사람은 이름 없이 종류로만 표시합니다.
+- **집계 변경 안내** — 선택한 기간이 Anthropic의 집계 방식 변경일을 포함하면 채팅, Cowork, 도입 페이지에서 어떤 수치가 언제 바뀌었는지 알려 줍니다.
 - **IP 허용 목록 대비** — 조직의 IP 허용 목록은 Compliance API에도 적용됩니다. 서버와 컬렉터가 모두 VPC의 NAT 게이트웨이 주소로 나가고, Anthropic이 서버 주소를 거부하면 모든 페이지에 배너가 뜨며, 허용할 주소는 [런북](docs/runbooks/ip-allowlist.md)에 있습니다.
 
 ## 사전 요구 사항
