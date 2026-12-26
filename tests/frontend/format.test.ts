@@ -27,6 +27,7 @@ describe('model labels', () => {
     expect(shortModel('claude-opus-4-7')).toBe('opus 4.7')
     expect(shortModel('claude_opus_4_7')).toBe('opus 4.7')
     expect(shortModel('claude-sonnet-5-5')).toBe('sonnet 5.5')
+    expect(shortModel('global.anthropic.claude-sonnet-5-6')).toBe('sonnet 5.6')
     expect(shortModel('claude-haiku-4-5-20251001')).toBe('haiku 4.5')
     expect(shortModel('claude_3_5_haiku_20241022')).toBe('3.5 haiku')
     expect(shortModel('claude-opus-4')).toBe('opus 4')

@@ -1176,13 +1176,12 @@ function maskEmailSrv(e) { const at = e.lastIndexOf('@'); if (at < 1) return e; 
 
 export function registerAwsRoutes(app, { fetchAnalytics }) {
   const REGION = process.env.AWS_REGION || 'us-east-1'
-  const MODEL_ID = process.env.BEDROCK_MODEL_ID || 'global.anthropic.claude-sonnet-5-5'
-  // Claude Sonnet 5.5 request fields (Converse passthrough). Unlike 4.6, an
-  // omitted `thinking` runs adaptive thinking and `disabled` is a 400 —
-  // `between_tools` is this model's thinking-off setting (effort ≤ high only,
-  // and Sonnet 5.5 ONLY: other models reject it). No temperature/top_p either:
+  const MODEL_ID = process.env.BEDROCK_MODEL_ID || 'global.anthropic.claude-sonnet-5-6'
+  // Claude Sonnet 5.6 request fields (Converse passthrough). Thinking cannot be
+  // turned off on this model: `disabled` and Sonnet 5.5's `between_tools` are
+  // both a 400, so effort is what keeps it short. No temperature/top_p either:
   // non-default sampling values are a 400 on this model.
-  const THINKING_OFF = { thinking: { type: 'between_tools' } }
+  const thinkingAt = (effort) => ({ thinking: { type: 'adaptive' }, output_config: { effort } })
 
   const bedrock = new BedrockRuntimeClient({ region: REGION })
   const athena = new AthenaClient({ region: REGION })
@@ -1495,11 +1494,11 @@ export function registerAwsRoutes(app, { fetchAnalytics }) {
       const out = await bedrock.send(new ConverseCommand({
         modelId: MODEL_ID,
         messages: [{ role: 'user', content: [{ text: prompt }] }],
-        // Thinking stays off: adaptive thinking would spend this small budget
-        // before the JSON and parseFollowups would silently return []. 512
-        // leaves room for the Sonnet 5.x tokenizer (~30% more tokens than 4.6).
-        inferenceConfig: { maxTokens: 512 },
-        additionalModelRequestFields: THINKING_OFF,
+        // Thinking counts toward maxTokens: at a small limit it could spend the
+        // budget before the JSON and parseFollowups would silently return [].
+        // Low effort keeps it short (about 160 tokens for the whole reply).
+        inferenceConfig: { maxTokens: 2000 },
+        additionalModelRequestFields: thinkingAt('low'),
         outputConfig: { textFormat: { type: 'json_schema', structure: { jsonSchema: { name: 'followups', schema: FOLLOWUPS_SCHEMA } } } },
       }))
       const text = out.output?.message?.content?.map((c) => c.text).filter(Boolean).join('\n') || ''
@@ -1572,7 +1571,7 @@ export function registerAwsRoutes(app, { fetchAnalytics }) {
           inferenceConfig: { maxTokens: 16000 },
           // medium: the recalibrated starting point for multistep tool use —
           // fewer, more consolidated tool calls fit MAX_TOOL_HOPS.
-          additionalModelRequestFields: { ...THINKING_OFF, output_config: { effort: 'medium' } },
+          additionalModelRequestFields: thinkingAt('medium'),
         }))
 
         // Reconstruct assistant content blocks (text + reasoning + toolUse) from the stream.
@@ -1583,9 +1582,9 @@ export function registerAwsRoutes(app, { fetchAnalytics }) {
             const { toolUseId, name } = ev.contentBlockStart.start.toolUse
             blocks[i] = { type: 'tool', toolUseId, name, json: '' }
           }
-          // Sonnet 5.5's between-tool notes arrive as reasoning deltas; under
-          // between_tools they carry text and stream to the user like 4.6's
-          // between-tool text blocks did.
+          // Sonnet 5.6 writes its between-tool notes as text blocks. Its thinking
+          // arrives as reasoning deltas that carry only a signature (the default
+          // `display` leaves the text empty), so none of it reaches the user.
           const r = ev.contentBlockDelta?.delta?.reasoningContent
           if (r) {
             blocks[i] ||= { type: 'reasoning', text: '', signature: '' }
@@ -1635,7 +1634,7 @@ export function registerAwsRoutes(app, { fetchAnalytics }) {
         }
         messages.push({ role: 'user', content: toolResults })
       }
-      // Sonnet 5.5's safety classifiers can decline (Anthropic stop_reason
+      // Sonnet 5.6's safety classifiers can decline (Anthropic stop_reason
       // `refusal`, which Converse has no member for — it maps to
       // content_filtered). Without a note the answer bubble just ends empty.
       if (stopReason === 'content_filtered' || stopReason === 'refusal') {

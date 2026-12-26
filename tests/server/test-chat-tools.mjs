@@ -66,7 +66,7 @@ ok('textBlockSeparator: pre-tool line → paragraph break', textBlockSeparator('
 ok('textBlockSeparator: one trailing newline → one more', textBlockSeparator('Done.\n') === '\n')
 ok('textBlockSeparator: already a paragraph end → none', textBlockSeparator('Done.\n\n') === '')
 
-// blocksToBedrockContent — Sonnet 5.5 between-tool notes (reasoning blocks) go back unchanged
+// blocksToBedrockContent — reasoning blocks go back unchanged
 const redactedBytes = new Uint8Array([1, 2, 3])
 const hopContent = blocksToBedrockContent([
   { type: 'reasoning', text: 'Checking cost first.', signature: 'sig-abc' },
@@ -77,6 +77,10 @@ ok('blocksToBedrockContent: reasoning keeps text + signature, in stream order', 
   { reasoningContent: { reasoningText: { text: 'Checking cost first.', signature: 'sig-abc' } } },
   { toolUse: { toolUseId: 'tu1', name: 'get_cost_summary', input: { starting_date: '2026-10-01' } } },
 ]))
+ok('blocksToBedrockContent: a thinking block with no text keeps its signature', eq(
+  blocksToBedrockContent([{ type: 'reasoning', text: '', signature: 'sig-xyz' }]),
+  [{ reasoningContent: { reasoningText: { text: '', signature: 'sig-xyz' } } }],
+))
 ok('blocksToBedrockContent: redacted reasoning passes the bytes through',
   blocksToBedrockContent([{ type: 'reasoning', text: '', signature: '', redacted: redactedBytes }])[0]
     .reasoningContent.redactedContent === redactedBytes)

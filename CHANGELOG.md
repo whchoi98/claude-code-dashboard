@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Chatbot (Analyze page and floating chat): the model moved from Claude Sonnet 5.5 to Claude Sonnet 5.6 (`global.anthropic.claude-sonnet-5-6`). Extended thinking can no longer be turned off on this model, so the chat runs at effort `medium` and the follow-up questions at `low` with a larger token limit.
+
 ## [2.9.0] - 2026-12-18
 
 ### Added
@@ -982,6 +984,8 @@ the three architectural decisions captured in this release.
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)을 따릅니다.
 
 ## [Unreleased]
+
+- 챗봇(분석 페이지와 플로팅 채팅)의 모델을 Claude Sonnet 5.5에서 Claude Sonnet 5.6(`global.anthropic.claude-sonnet-5-6`)으로 바꿨습니다. 이 모델에서는 확장 사고를 끌 수 없어 채팅은 effort `medium`, 후속 질문은 `low`로 실행하고 후속 질문의 토큰 상한을 늘렸습니다.
 
 ## [2.9.0] - 2026-12-18
 

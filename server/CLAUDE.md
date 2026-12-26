@@ -370,14 +370,13 @@ Admin key), `s3PrefixFor(org)` (`''` vs `org2/`), `orgList()` (drives
     key, a real name beside it would re-identify the person);
     emails masked in tool results
     before reaching the model; dynamic follow-ups generated after each
-    answer). **Model = Claude Sonnet 5.5** (`BEDROCK_MODEL_ID`): both Converse
-    calls send `additionalModelRequestFields.thinking = {type:'between_tools'}`
-    (its thinking-off setting — an omitted `thinking` runs adaptive, `disabled`
-    is a 400; chat adds `output_config.effort: 'medium'`, which must stay ≤
-    `high` with it) and NO `temperature` (non-default sampling is a 400). Its
-    longer between-tool notes arrive as `reasoningContent` deltas WITH text:
-    the loop streams them like text and `blocksToBedrockContent` replays them
-    unchanged (text + signature) on the next hop. A `content_filtered`/
+    answer). **Model = Claude Sonnet 5.6** (`BEDROCK_MODEL_ID`): both Converse
+    calls send adaptive thinking with an explicit `output_config.effort`
+    (`medium` for chat, `low` for follow-ups) and NO `temperature`. Thinking
+    cannot be turned off on this model (`disabled` and Sonnet 5.5's
+    `between_tools` are a 400) and it counts toward `maxTokens`. Its thinking
+    arrives as `reasoningContent` deltas with a signature and no text:
+    `blocksToBedrockContent` replays them unchanged on the next hop. A `content_filtered`/
     `refusal` stop emits a `status` note instead of an empty answer.
     Pure tool helpers + specs live in `server/chat-tools.js`.
     `fetchCostSummary()` is shared by `GET /cost/live` and the cost tool.

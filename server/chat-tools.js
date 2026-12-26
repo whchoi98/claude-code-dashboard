@@ -74,9 +74,9 @@ export function textBlockSeparator(prev) {
 }
 
 // Blocks reconstructed from one ConverseStream hop → the assistant turn's
-// Bedrock content. Sonnet 5.5 returns the notes it writes between tool calls
-// as reasoning blocks; they must go back unchanged (text + signature, or the
-// redacted bytes) or the model loses its own progress notes on the next hop.
+// Bedrock content. Sonnet 5.6's reasoning blocks must go back unchanged (text,
+// usually empty, + signature, or the redacted bytes): the model checks them
+// against the conversation and a changed block is a 400 on the next hop.
 export function blocksToBedrockContent(blocks) {
   return blocks.filter(Boolean).map((b) => {
     if (b.type === 'text') return { text: b.text }

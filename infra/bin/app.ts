@@ -51,8 +51,8 @@ const compute = new ComputeStack(app, `${prefix}-compute`, {
   analyticsSecretName:  `${prefix}/analytics-key`,
   adminSecretName:      `${prefix}/admin-key`,
   complianceSecretName: `${prefix}/compliance-key`,
-  // Global cross-region inference profile for Claude Sonnet 5.5 — available in ap-northeast-2.
-  bedrockModelId: 'global.anthropic.claude-sonnet-5-5',
+  // Global cross-region inference profile for Claude Sonnet 5.6 — available in ap-northeast-2.
+  bedrockModelId: 'global.anthropic.claude-sonnet-5-6',
   cloudfrontPrefixListId,
   originVerifySecretName,
 })
