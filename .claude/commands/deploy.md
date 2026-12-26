@@ -14,7 +14,13 @@ Fast-path deployment for iteration on the ECS Fargate service. Defaults to the `
    aws sts get-caller-identity
    aws configure get region
    ```
-   Expected: account `061525506239`, region `ap-northeast-2`.
+   Expected: the account that already owns the `ccd-*` stacks, region `ap-northeast-2`.
+   The account id is not committed; confirm the target with the command below, which must
+   print a status. If it reports that the stack does not exist, stop: wrong account.
+   ```bash
+   aws cloudformation describe-stacks --stack-name ccd-compute --region ap-northeast-2 \
+     --query 'Stacks[0].StackStatus' --output text
+   ```
 2. Pass `--context existingVpcId=vpc-0dfa5610180dfa628` — the account's EIP quota is exhausted, so the CDK must reuse the shared VPC.
 
 ## Sequence

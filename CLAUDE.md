@@ -8,7 +8,7 @@ Codex contributor instructions are in [AGENTS.md](AGENTS.md); public documentati
 
 - **Name**: claude-code-dashboard
 - **Purpose**: Enterprise analytics dashboard for Claude Code — joins Anthropic Analytics / Admin / Compliance APIs and an S3 archive to expose adoption, productivity, cost, and audit insights with an AI natural-language query layer.
-- **Stage**: Deployed (CloudFront + ALB + ECS Fargate in ap-northeast-2, account 061525506239)
+- **Stage**: Deployed (CloudFront + ALB + ECS Fargate in ap-northeast-2)
 
 ## Tech Stack
 

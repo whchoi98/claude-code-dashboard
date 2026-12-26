@@ -90,11 +90,12 @@ export class ComputeStack extends cdk.Stack {
     // random suffix (CDK's own docstring: "If your secret name ends with a
     // hyphen and 6 characters, you should always use fromSecretCompleteArn()
     // to avoid potential AccessDeniedException") — the review caught this
-    // before it broke task startup. Same hardcoded-ARN precedent as the
-    // us-east-1 alias cert below.
+    // before it broke task startup. The account comes from the stack env
+    // (CDK_DEFAULT_ACCOUNT), as for the us-east-1 alias cert below, so no
+    // account id is committed.
     const cognitoConfigSecret = secrets.Secret.fromSecretCompleteArn(
       this, 'CognitoConfigSecret',
-      'arn:aws:secretsmanager:ap-northeast-2:061525506239:secret:ccd/cognito-config-SGUykq',
+      `arn:aws:secretsmanager:ap-northeast-2:${this.account}:secret:ccd/cognito-config-SGUykq`,
     )
     // Origin lock, layer 2 (layer 1 = the CloudFront prefix list on the ALB SG,
     // which admits ALL of CloudFront, i.e. any other account's distribution too):
@@ -392,7 +393,7 @@ export class ComputeStack extends cdk.Stack {
       domainNames: ['ccdashboard.whchoi.net', 'c4e.whchoi.net'],
       certificate: acm.Certificate.fromCertificateArn(
         this, 'AliasCert',
-        'arn:aws:acm:us-east-1:061525506239:certificate/7d53182a-2a2a-4225-a319-4f94030561b7',
+        `arn:aws:acm:us-east-1:${this.account}:certificate/7d53182a-2a2a-4225-a319-4f94030561b7`,
       ),
       minimumProtocolVersion: cf.SecurityPolicyProtocol.TLS_V1_2_2021,
       httpVersion: cf.HttpVersion.HTTP2_AND_3,

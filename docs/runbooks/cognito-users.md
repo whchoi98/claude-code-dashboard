@@ -134,7 +134,7 @@ To change it (note `update-user-pool` is a full replace — pass through other f
 
 - [ADR-0001](../decisions/0001-cognito-lambda-edge-auth.md) — why Cognito + Lambda@Edge.
 - Secrets Manager: `ccd/cognito-config` holds `userPoolId`, `clientId`, `clientSecret`, `domain`, `region`.
-- Hosted UI: `https://ccd-dashboard-061525506239.auth.ap-northeast-2.amazoncognito.com` (login, forgot password).
+- Hosted UI: `https://ccd-dashboard-<account-id>.auth.ap-northeast-2.amazoncognito.com` (login, forgot password).
 
 ## Manage the `unmasked` group (ADR-0020)
 
